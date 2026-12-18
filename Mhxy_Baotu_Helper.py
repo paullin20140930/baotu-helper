@@ -29,7 +29,7 @@ from datetime import datetime
 
 import mss
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from pynput import keyboard, mouse
 from rapidocr_onnxruntime import RapidOCR
 
@@ -50,8 +50,9 @@ UPSCALE_FACTOR = 2
 BAG_ROWS = 4
 BAG_COLS = 5
 
-# 是否保存调试截图（如果识别不准，改为 True 查看 debug_crops 文件夹里截取的画面）
-SAVE_DEBUG_IMAGE = False
+# 调试模式：开启后每次按 s 都会在 debug_crops 文件夹保存程序实际看到的截图（带红色十字标记鼠标位置）
+# 确认范围没问题后可改为 False
+SAVE_DEBUG_IMAGE = True
 DEBUG_IMAGE_DIR = "debug_crops"
 
 # 梦幻西游常见宝图地图名称（用于自动纠正轻微的 OCR 错别字）
@@ -113,7 +114,7 @@ class BaotuScanner:
                 print(f"\n>>> 当前包裹已满，自动切换到第 {self.batch} 个包裹 (batch={self.batch}) <<<\n")
 
     def _capture_region(self):
-        """截取鼠标周围及下方的提示框区域，并按需放大以提升小字识别率。"""
+        """截取鼠标周围及下方的提示框区域，返回 (供OCR用的放大图, 原始截图, 鼠标绝对坐标, 鼠标在截图内的相对坐标)。"""
         mx, my = self.mouse_controller.position
         mx, my = int(mx), int(my)
 
@@ -137,13 +138,31 @@ class BaotuScanner:
                 "height": max(1, bottom - top),
             }
             sct_img = sct.grab(monitor)
-            img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+            raw_img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+
+        rel_mouse = (mx - left, my - top)
 
         if UPSCALE_FACTOR > 1:
-            new_size = (img.width * UPSCALE_FACTOR, img.height * UPSCALE_FACTOR)
-            img = img.resize(new_size, Image.BICUBIC)
+            new_size = (raw_img.width * UPSCALE_FACTOR, raw_img.height * UPSCALE_FACTOR)
+            ocr_img = raw_img.resize(new_size, Image.BICUBIC)
+        else:
+            ocr_img = raw_img
 
-        return img, (mx, my)
+        return ocr_img, raw_img, (mx, my), rel_mouse
+
+    def _save_debug_view(self, raw_img: Image.Image, rel_mouse, cur_pos):
+        """保存程序视角的调试截图，并用红色十字标出鼠标所在位置。"""
+        debug_img = raw_img.copy()
+        draw = ImageDraw.Draw(debug_img)
+        rx, ry = rel_mouse
+        r = 8
+        draw.line((rx - r, ry, rx + r, ry), fill=(255, 0, 0), width=2)
+        draw.line((rx, ry - r, rx, ry + r), fill=(255, 0, 0), width=2)
+
+        filename = f"b{cur_pos[0]}_r{cur_pos[1]}_c{cur_pos[2]}.png"
+        filepath = os.path.abspath(os.path.join(DEBUG_IMAGE_DIR, filename))
+        debug_img.save(filepath)
+        print(f"  [Debug 视角截图已保存] {filepath}")
 
     @staticmethod
     def _normalize_map_name(raw_name: str) -> str:
@@ -160,7 +179,6 @@ class BaotuScanner:
           - 【坐标】朱紫国(187,21)
           - 【坐标】建邺城 (119, 20)
         """
-        # 把所有行拼成整体和逐行检索（防止【坐标】和地图名被拆成两段）
         full_text = " ".join(lines)
 
         # 规则 1：优先锚定 "坐标" 关键字后的地图与括号坐标，避免误读提示框里的其他数字
@@ -174,7 +192,7 @@ class BaotuScanner:
             map_name = self._normalize_map_name(match.group(1))
             return map_name, int(match.group(2)), int(match.group(3))
 
-        # 规则 2：兜底匹配任意 "地图名(x, y)" 或 "地图名 x, y"
+        # 规则 2：兜底匹配任意 "地图名(x, y)"
         fallback_pattern = (
             r"([\u4e00-\u9fa5]{2,6})\s*"
             r"[（(【\[]\s*(\d{1,3})\s*[,，\.、\s]+\s*(\d{1,3})\s*[）)】\]]"
@@ -192,13 +210,12 @@ class BaotuScanner:
         """执行一次截图、OCR 识别与记录。"""
         with self.lock:
             cur_pos = (self.batch, self.row, self.col)
-            img, mouse_pos = self._capture_region()
+            ocr_img, raw_img, mouse_pos, rel_mouse = self._capture_region()
 
             if SAVE_DEBUG_IMAGE:
-                filename = f"b{self.batch}_r{self.row}_c{self.col}.png"
-                img.save(os.path.join(DEBUG_IMAGE_DIR, filename))
+                self._save_debug_view(raw_img, rel_mouse, cur_pos)
 
-            img_np = np.array(img)
+            img_np = np.array(ocr_img)
             result, _ = self.ocr(img_np)
 
             if not result:
@@ -212,7 +229,7 @@ class BaotuScanner:
             if not parsed:
                 print(
                     f"[位置 {cur_pos}] 未找到【坐标】信息，识别内容: \"{full_text}\"，"
-                    "请调整偏移或重按 s，空格请按 k 跳过。"
+                    "请查看 debug_crops 截图调整偏移后重按 s，空格请按 k 跳过。"
                 )
                 return
 
@@ -366,6 +383,7 @@ class BaotuScanner:
             f"截图范围: 鼠标左{OFFSET_LEFT} / 右{OFFSET_RIGHT} / "
             f"上{OFFSET_UP} / 下{OFFSET_DOWN} (放大 {UPSCALE_FACTOR}x 识别)"
         )
+        print(f"调试截图: {'已开启 -> ' + os.path.abspath(DEBUG_IMAGE_DIR) if SAVE_DEBUG_IMAGE else '已关闭'}")
         print(f"包裹规格: {BAG_ROWS} 行 x {BAG_COLS} 列 | 起始位置: (1, 0, 0)")
         print("操作键: [s]扫描  [k]跳过空格  [u]撤销  [n]下个包裹  [p]查看统计  [q/ESC]结束")
         print("=" * 55 + "\n")
