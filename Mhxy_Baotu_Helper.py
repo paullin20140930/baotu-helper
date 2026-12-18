@@ -1,5 +1,5 @@
 """
-梦幻西游挖宝图分图辅助工具 (OCR + 鼠标悬停定位)
+梦幻西游挖宝图分图辅助工具 (OCR + 绿字提取 + 鼠标悬停定位)
 
 依赖安装 (Win7 + Python 3.8.10):
     py -m pip install "numpy<1.25" "pillow<10.5" "mss<10" pynput "onnxruntime==1.14.1" "rapidocr-onnxruntime<1.3.20"
@@ -7,7 +7,7 @@
 使用说明:
     1. 以管理员身份运行终端，执行: py mhxy_baotu_helper.py
     2. 在游戏包裹中，直接把鼠标【悬停在宝图图标上】让提示框弹出（无需移开鼠标），按 `s` 键扫描。
-    3. 程序会截取鼠标周围及下方的提示框区域，自动定位【坐标】行并提取地图名和 (x, y)，
+    3. 程序会自动提取提示框中纯绿色的坐标文字（如 朱紫国(187,21)）并放大识别，
        按 4行 x 5列 的顺序记录位置 (batch, row, col)，从 (1, 0, 0) 到 (1, 3, 4)，
        满 20 格后自动进入下一个 batch (2, 0, 0)。
     4. 快捷键:
@@ -19,10 +19,12 @@
        - q : 结束扫描并输出完整分图汇总，进入地图查询模式
 """
 
+import ctypes
 import difflib
 import json
 import os
 import re
+import sys
 import threading
 from collections import defaultdict
 from datetime import datetime
@@ -33,25 +35,36 @@ from PIL import Image, ImageDraw
 from pynput import keyboard, mouse
 from rapidocr_onnxruntime import RapidOCR
 
+# ==================== Windows DPI 感知修正 ====================
+# 解决开启 125%/150% 系统缩放后，鼠标坐标与截图区域错位的问题
+if sys.platform == "win32":
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+# ==============================================================
+
 # ==================== 硬编码配置区 ====================
 # 截图区域相对鼠标当前位置的偏移量（单位：像素）
-# 梦幻西游悬停在宝图上时，提示框会出现在鼠标下方偏左/偏右位置；
-# 这里默认截取鼠标左220、右260、上80、下300（共 480x380）的区域，覆盖整个提示框。
-# 如果包裹最下面一行提示框是往上弹的，可以把 OFFSET_UP 改大（例如 260）。
+# 悬停在宝图上时，提示框会出现在鼠标下方偏左/偏右位置；
+# 如扫包裹最下面一行时提示框往上弹，可把 OFFSET_UP 调大（如 260）。
 OFFSET_LEFT = 220
 OFFSET_RIGHT = 260
 OFFSET_UP = 80
 OFFSET_DOWN = 300
 
-# 图像放大倍数（游戏内小号字体放大 2 倍后 OCR 识别率会明显提高）
-UPSCALE_FACTOR = 2
+# 图像放大倍数（游戏小号像素字放大 3 倍后 OCR 识别率更高）
+UPSCALE_FACTOR = 3
+
+# 纯绿字提取阈值（越大过滤越严格，范围建议 35 ~ 70）
+# 梦幻西游宝图坐标是纯绿色，周围说明文字是黄色/白色，用绿通道差值可彻底去掉背景干扰
+GREEN_DIFF_THRESHOLD = 45
 
 # 单个包裹的行列数 (4行 x 5列 = 20格)
 BAG_ROWS = 4
 BAG_COLS = 5
 
-# 调试模式：开启后每次按 s 都会在 debug_crops 文件夹保存程序实际看到的截图（带红色十字标记鼠标位置）
-# 确认范围没问题后可改为 False
+# 调试模式：开启后每次按 s 会在 debug_crops 保存原图和绿字提取图，确认无误后改为 False
 SAVE_DEBUG_IMAGE = True
 DEBUG_IMAGE_DIR = "debug_crops"
 
@@ -114,12 +127,11 @@ class BaotuScanner:
                 print(f"\n>>> 当前包裹已满，自动切换到第 {self.batch} 个包裹 (batch={self.batch}) <<<\n")
 
     def _capture_region(self):
-        """截取鼠标周围及下方的提示框区域，返回 (供OCR用的放大图, 原始截图, 鼠标绝对坐标, 鼠标在截图内的相对坐标)。"""
+        """截取鼠标周围及下方的提示框区域。"""
         mx, my = self.mouse_controller.position
         mx, my = int(mx), int(my)
 
         with mss.mss() as sct:
-            # 获取虚拟主屏边界，防止截图坐标越界报错
             screen = sct.monitors[0]
             min_x = screen["left"]
             min_y = screen["top"]
@@ -141,17 +153,44 @@ class BaotuScanner:
             raw_img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
 
         rel_mouse = (mx - left, my - top)
+        return raw_img, (mx, my), rel_mouse
 
+    @staticmethod
+    def _extract_green_text_image(raw_img: Image.Image) -> Image.Image:
+        """
+        专门提取游戏提示框中的纯绿色坐标文字（如 朱紫国(187,21)），
+        转换为清晰的【白底黑字】图像并放大，彻底过滤掉半透明背景、黄色/白色文字和道具图标。
+        """
+        arr = np.array(raw_img, dtype=np.int16)
+        r = arr[:, :, 0]
+        g = arr[:, :, 1]
+        b = arr[:, :, 2]
+
+        # 纯绿色特征：G 明显高于 R 和 B，且本身有一定亮度
+        green_diff = g - np.maximum(r, b)
+        mask = (green_diff >= GREEN_DIFF_THRESHOLD) & (g >= 110)
+
+        # 生成白底黑字灰度图（纯绿像素变黑 0，其余背景变白 255）
+        out = np.full((arr.shape[0], arr.shape[1]), 255, dtype=np.uint8)
+        out[mask] = 0
+
+        green_img = Image.fromarray(out, mode="L").convert("RGB")
         if UPSCALE_FACTOR > 1:
-            new_size = (raw_img.width * UPSCALE_FACTOR, raw_img.height * UPSCALE_FACTOR)
-            ocr_img = raw_img.resize(new_size, Image.BICUBIC)
-        else:
-            ocr_img = raw_img
+            new_size = (green_img.width * UPSCALE_FACTOR, green_img.height * UPSCALE_FACTOR)
+            green_img = green_img.resize(new_size, Image.BICUBIC)
 
-        return ocr_img, raw_img, (mx, my), rel_mouse
+        return green_img
 
-    def _save_debug_view(self, raw_img: Image.Image, rel_mouse, cur_pos):
-        """保存程序视角的调试截图，并用红色十字标出鼠标所在位置。"""
+    @staticmethod
+    def _upscale_color_image(raw_img: Image.Image) -> Image.Image:
+        """放大彩色原图，作为兜底 OCR 输入。"""
+        if UPSCALE_FACTOR <= 1:
+            return raw_img
+        new_size = (raw_img.width * UPSCALE_FACTOR, raw_img.height * UPSCALE_FACTOR)
+        return raw_img.resize(new_size, Image.BICUBIC)
+
+    def _save_debug_views(self, raw_img: Image.Image, green_img: Image.Image, rel_mouse, cur_pos):
+        """保存程序视角的原图（带鼠标红十字）以及绿字提取图。"""
         debug_img = raw_img.copy()
         draw = ImageDraw.Draw(debug_img)
         rx, ry = rel_mouse
@@ -159,29 +198,45 @@ class BaotuScanner:
         draw.line((rx - r, ry, rx + r, ry), fill=(255, 0, 0), width=2)
         draw.line((rx, ry - r, rx, ry + r), fill=(255, 0, 0), width=2)
 
-        filename = f"b{cur_pos[0]}_r{cur_pos[1]}_c{cur_pos[2]}.png"
-        filepath = os.path.abspath(os.path.join(DEBUG_IMAGE_DIR, filename))
-        debug_img.save(filepath)
-        print(f"  [Debug 视角截图已保存] {filepath}")
+        base = f"b{cur_pos[0]}_r{cur_pos[1]}_c{cur_pos[2]}"
+        raw_path = os.path.abspath(os.path.join(DEBUG_IMAGE_DIR, f"{base}.png"))
+        green_path = os.path.abspath(os.path.join(DEBUG_IMAGE_DIR, f"{base}_green.png"))
+
+        debug_img.save(raw_path)
+        green_img.save(green_path)
+        print(f"  [Debug 原图] {raw_path}")
+        print(f"  [Debug 绿字] {green_path}")
 
     @staticmethod
     def _normalize_map_name(raw_name: str) -> str:
         """利用模糊匹配纠正轻微的 OCR 汉字识别误差（如 建业城 -> 建邺城）。"""
         if raw_name in KNOWN_MAPS:
             return raw_name
-        matches = difflib.get_close_matches(raw_name, KNOWN_MAPS, n=1, cutoff=0.6)
+        matches = difflib.get_close_matches(raw_name, KNOWN_MAPS, n=1, cutoff=0.55)
         return matches[0] if matches else raw_name
 
-    def _parse_ocr_lines(self, lines):
+    def _parse_ocr_lines(self, lines, green_only: bool = False):
         """
-        从 OCR 识别出的多行文本中精准提取 (地图名, x, y)。
-        优先匹配游戏提示框中的【坐标】行，例如:
-          - 【坐标】朱紫国(187,21)
-          - 【坐标】建邺城 (119, 20)
+        从 OCR 文本中提取 (地图名, x, y)。
+        - green_only=True 时，图像里只有绿色坐标文字（例如 朱紫国(187,21)），直接宽松匹配地图名+双数字。
+        - green_only=False 时，优先锚定【坐标】关键字。
         """
         full_text = " ".join(lines)
 
-        # 规则 1：优先锚定 "坐标" 关键字后的地图与括号坐标，避免误读提示框里的其他数字
+        if green_only:
+            # 绿字图里几乎没有干扰数字，直接匹配 汉字 + 可选括号 + x + 分隔符 + y
+            green_pattern = (
+                r"([\u4e00-\u9fa5]{2,6})\s*"
+                r"[（(【\[{]?\s*(\d{1,3})\s*[,，\.、\s:：;；]+\s*(\d{1,3})\s*[）)】\]}]?"
+            )
+            for text in lines + [full_text]:
+                match = re.search(green_pattern, text)
+                if match:
+                    map_name = self._normalize_map_name(match.group(1))
+                    return map_name, int(match.group(2)), int(match.group(3))
+            return None
+
+        # 全彩图规则 1：优先锚定 "坐标" 关键字后的地图与坐标
         coord_pattern = (
             r"坐标\s*[】\]）):：\s]*\s*"
             r"([\u4e00-\u9fa5]{2,6})\s*"
@@ -192,7 +247,7 @@ class BaotuScanner:
             map_name = self._normalize_map_name(match.group(1))
             return map_name, int(match.group(2)), int(match.group(3))
 
-        # 规则 2：兜底匹配任意 "地图名(x, y)"
+        # 全彩图规则 2：兜底匹配 "地图名(x, y)"
         fallback_pattern = (
             r"([\u4e00-\u9fa5]{2,6})\s*"
             r"[（(【\[]\s*(\d{1,3})\s*[,，\.、\s]+\s*(\d{1,3})\s*[）)】\]]"
@@ -200,36 +255,40 @@ class BaotuScanner:
         for line in lines + [full_text]:
             match = re.search(fallback_pattern, line)
             if match:
-                raw_map = match.group(1)
-                map_name = self._normalize_map_name(raw_map)
+                map_name = self._normalize_map_name(match.group(1))
                 return map_name, int(match.group(2)), int(match.group(3))
 
         return None
 
     def scan_once(self):
-        """执行一次截图、OCR 识别与记录。"""
+        """执行一次截图、绿字优先 OCR 识别与记录。"""
         with self.lock:
             cur_pos = (self.batch, self.row, self.col)
-            ocr_img, raw_img, mouse_pos, rel_mouse = self._capture_region()
+            raw_img, mouse_pos, rel_mouse = self._capture_region()
+            green_img = self._extract_green_text_image(raw_img)
 
             if SAVE_DEBUG_IMAGE:
-                self._save_debug_view(raw_img, rel_mouse, cur_pos)
+                self._save_debug_views(raw_img, green_img, rel_mouse, cur_pos)
 
-            img_np = np.array(ocr_img)
-            result, _ = self.ocr(img_np)
+            # 第一步：优先识别纯净的【白底黑字绿字图】
+            green_res, _ = self.ocr(np.array(green_img))
+            green_lines = [item[1] for item in green_res] if green_res else []
+            parsed = self._parse_ocr_lines(green_lines, green_only=True)
+            full_text = " | ".join(green_lines)
 
-            if not result:
-                print(f"[位置 {cur_pos}] 未识别到文字 (鼠标: {mouse_pos})，请确认提示框已弹出后重按 s，或按 k 跳过。")
-                return
-
-            lines = [item[1] for item in result]
-            full_text = " | ".join(lines)
-            parsed = self._parse_ocr_lines(lines)
+            # 第二步：若绿字图未命中，再回退到放大后的彩色原图识别
+            if not parsed:
+                color_img = self._upscale_color_image(raw_img)
+                color_res, _ = self.ocr(np.array(color_img))
+                color_lines = [item[1] for item in color_res] if color_res else []
+                parsed = self._parse_ocr_lines(color_lines, green_only=False)
+                if color_lines:
+                    full_text = f"绿字:[{full_text}] / 原图:[{' | '.join(color_lines)}]"
 
             if not parsed:
                 print(
-                    f"[位置 {cur_pos}] 未找到【坐标】信息，识别内容: \"{full_text}\"，"
-                    "请查看 debug_crops 截图调整偏移后重按 s，空格请按 k 跳过。"
+                    f"[位置 {cur_pos}] 未识别到坐标，识别内容: \"{full_text}\" (鼠标: {mouse_pos})，"
+                    "可查看 debug_crops 中的 *_green.png，空格请按 k 跳过。"
                 )
                 return
 
@@ -381,7 +440,7 @@ class BaotuScanner:
         print("梦幻西游挖宝图分图辅助已启动！")
         print(
             f"截图范围: 鼠标左{OFFSET_LEFT} / 右{OFFSET_RIGHT} / "
-            f"上{OFFSET_UP} / 下{OFFSET_DOWN} (放大 {UPSCALE_FACTOR}x 识别)"
+            f"上{OFFSET_UP} / 下{OFFSET_DOWN} (纯绿字提取 + {UPSCALE_FACTOR}x 放大)"
         )
         print(f"调试截图: {'已开启 -> ' + os.path.abspath(DEBUG_IMAGE_DIR) if SAVE_DEBUG_IMAGE else '已关闭'}")
         print(f"包裹规格: {BAG_ROWS} 行 x {BAG_COLS} 列 | 起始位置: (1, 0, 0)")
