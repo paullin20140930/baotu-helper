@@ -1,16 +1,17 @@
 """
-梦幻西游挖宝图分图辅助工具 (OCR + 鼠标定位)
+梦幻西游挖宝图分图辅助工具 (OCR + 鼠标悬停定位)
 
-依赖安装:
-    pip install mss pillow numpy pynput rapidocr-onnxruntime
+依赖安装 (Win7 + Python 3.8.10):
+    py -m pip install "numpy<1.25" "pillow<10.5" "mss<10" pynput "onnxruntime==1.14.1" "rapidocr-onnxruntime<1.3.20"
 
 使用说明:
-    1. 运行本脚本: python mhxy_baotu_helper.py
-    2. 将鼠标移动到宝图坐标提示文字的【左下角】位置，按 `s` 键进行扫描识别。
-    3. 程序会自动按 4行 x 5列 的顺序记录位置 (batch, row, col)，从 (1, 0, 0) 到 (1, 3, 4)，
+    1. 以管理员身份运行终端，执行: py mhxy_baotu_helper.py
+    2. 在游戏包裹中，直接把鼠标【悬停在宝图图标上】让提示框弹出（无需移开鼠标），按 `s` 键扫描。
+    3. 程序会截取鼠标周围及下方的提示框区域，自动定位【坐标】行并提取地图名和 (x, y)，
+       按 4行 x 5列 的顺序记录位置 (batch, row, col)，从 (1, 0, 0) 到 (1, 3, 4)，
        满 20 格后自动进入下一个 batch (2, 0, 0)。
     4. 快捷键:
-       - s : 扫描当前鼠标左下角对应的区域并记录
+       - s : 扫描当前悬停的宝图并记录
        - k : 跳过当前空格子 (不记录，格子索引+1)
        - u : 撤销上一次扫描 (格子索引回退一格)
        - n : 手动切换到下一个包裹 (batch + 1, row=0, col=0)
@@ -33,16 +34,23 @@ from pynput import keyboard, mouse
 from rapidocr_onnxruntime import RapidOCR
 
 # ==================== 硬编码配置区 ====================
-# 截图区域大小（以鼠标当前位置为左下角）
-# 如果你的游戏分辨率下提示框偏窄或偏高，可直接修改这里的宽高
-REGION_WIDTH = 200
-REGION_HEIGHT = 100
+# 截图区域相对鼠标当前位置的偏移量（单位：像素）
+# 梦幻西游悬停在宝图上时，提示框会出现在鼠标下方偏左/偏右位置；
+# 这里默认截取鼠标左220、右260、上80、下300（共 480x380）的区域，覆盖整个提示框。
+# 如果包裹最下面一行提示框是往上弹的，可以把 OFFSET_UP 改大（例如 260）。
+OFFSET_LEFT = 220
+OFFSET_RIGHT = 260
+OFFSET_UP = 80
+OFFSET_DOWN = 300
+
+# 图像放大倍数（游戏内小号字体放大 2 倍后 OCR 识别率会明显提高）
+UPSCALE_FACTOR = 2
 
 # 单个包裹的行列数 (4行 x 5列 = 20格)
 BAG_ROWS = 4
 BAG_COLS = 5
 
-# 是否保存调试截图（如果识别不准，可改为 True 查看截取到的图片是否正确）
+# 是否保存调试截图（如果识别不准，改为 True 查看 debug_crops 文件夹里截取的画面）
 SAVE_DEBUG_IMAGE = False
 DEBUG_IMAGE_DIR = "debug_crops"
 
@@ -83,8 +91,7 @@ class BaotuScanner:
         self.row = 0
         self.col = 0
 
-        # 扫描记录列表，每项为 dict:
-        # {"batch": int, "row": int, "col": int, "map": str, "x": int, "y": int, "raw": str}
+        # 扫描记录列表
         self.records = []
         # 历史栈，用于支持撤销 (含跳过操作)
         self.history = []
@@ -106,23 +113,35 @@ class BaotuScanner:
                 print(f"\n>>> 当前包裹已满，自动切换到第 {self.batch} 个包裹 (batch={self.batch}) <<<\n")
 
     def _capture_region(self):
-        """截取以鼠标当前位置为左下角的 REGION_WIDTH x REGION_HEIGHT 区域。"""
+        """截取鼠标周围及下方的提示框区域，并按需放大以提升小字识别率。"""
         mx, my = self.mouse_controller.position
         mx, my = int(mx), int(my)
 
-        left = max(0, mx)
-        top = max(0, my - REGION_HEIGHT)
-
-        monitor = {
-            "left": left,
-            "top": top,
-            "width": REGION_WIDTH,
-            "height": REGION_HEIGHT,
-        }
-
         with mss.mss() as sct:
+            # 获取虚拟主屏边界，防止截图坐标越界报错
+            screen = sct.monitors[0]
+            min_x = screen["left"]
+            min_y = screen["top"]
+            max_x = min_x + screen["width"]
+            max_y = min_y + screen["height"]
+
+            left = max(min_x, mx - OFFSET_LEFT)
+            top = max(min_y, my - OFFSET_UP)
+            right = min(max_x, mx + OFFSET_RIGHT)
+            bottom = min(max_y, my + OFFSET_DOWN)
+
+            monitor = {
+                "left": left,
+                "top": top,
+                "width": max(1, right - left),
+                "height": max(1, bottom - top),
+            }
             sct_img = sct.grab(monitor)
             img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+
+        if UPSCALE_FACTOR > 1:
+            new_size = (img.width * UPSCALE_FACTOR, img.height * UPSCALE_FACTOR)
+            img = img.resize(new_size, Image.BICUBIC)
 
         return img, (mx, my)
 
@@ -134,26 +153,40 @@ class BaotuScanner:
         matches = difflib.get_close_matches(raw_name, KNOWN_MAPS, n=1, cutoff=0.6)
         return matches[0] if matches else raw_name
 
-    def _parse_ocr_text(self, text: str):
+    def _parse_ocr_lines(self, lines):
         """
-        从 OCR 文本中提取 (地图名, x, y)。
-        支持格式如:
-          - 建邺城 119， 20
-          - 傲来国 200, 51
-          - 江南野外 (111, 10)
+        从 OCR 识别出的多行文本中精准提取 (地图名, x, y)。
+        优先匹配游戏提示框中的【坐标】行，例如:
+          - 【坐标】朱紫国(187,21)
+          - 【坐标】建邺城 (119, 20)
         """
-        cleaned = text.strip()
-        # 匹配：中文字符 + 可选分隔符/括号 + 数字 + 逗号/空格 + 数字
-        pattern = r"([\u4e00-\u9fa5]{2,6})\s*[（(【\[]?\s*(\d{1,3})\s*[,，\.、\s]+\s*(\d{1,3})"
-        match = re.search(pattern, cleaned)
-        if not match:
-            return None
+        # 把所有行拼成整体和逐行检索（防止【坐标】和地图名被拆成两段）
+        full_text = " ".join(lines)
 
-        raw_map = match.group(1)
-        x = int(match.group(2))
-        y = int(match.group(3))
-        map_name = self._normalize_map_name(raw_map)
-        return map_name, x, y
+        # 规则 1：优先锚定 "坐标" 关键字后的地图与括号坐标，避免误读提示框里的其他数字
+        coord_pattern = (
+            r"坐标\s*[】\]）):：\s]*\s*"
+            r"([\u4e00-\u9fa5]{2,6})\s*"
+            r"[（(【\[]?\s*(\d{1,3})\s*[,，\.、\s]+\s*(\d{1,3})\s*[）)】\]]?"
+        )
+        match = re.search(coord_pattern, full_text)
+        if match:
+            map_name = self._normalize_map_name(match.group(1))
+            return map_name, int(match.group(2)), int(match.group(3))
+
+        # 规则 2：兜底匹配任意 "地图名(x, y)" 或 "地图名 x, y"
+        fallback_pattern = (
+            r"([\u4e00-\u9fa5]{2,6})\s*"
+            r"[（(【\[]\s*(\d{1,3})\s*[,，\.、\s]+\s*(\d{1,3})\s*[）)】\]]"
+        )
+        for line in lines + [full_text]:
+            match = re.search(fallback_pattern, line)
+            if match:
+                raw_map = match.group(1)
+                map_name = self._normalize_map_name(raw_map)
+                return map_name, int(match.group(2)), int(match.group(3))
+
+        return None
 
     def scan_once(self):
         """执行一次截图、OCR 识别与记录。"""
@@ -169,16 +202,17 @@ class BaotuScanner:
             result, _ = self.ocr(img_np)
 
             if not result:
-                print(f"[位置 {cur_pos}] 未识别到文字 (鼠标: {mouse_pos})，请微调鼠标后重按 s，或按 k 跳过。")
+                print(f"[位置 {cur_pos}] 未识别到文字 (鼠标: {mouse_pos})，请确认提示框已弹出后重按 s，或按 k 跳过。")
                 return
 
-            full_text = " ".join(item[1] for item in result)
-            parsed = self._parse_ocr_text(full_text)
+            lines = [item[1] for item in result]
+            full_text = " | ".join(lines)
+            parsed = self._parse_ocr_lines(lines)
 
             if not parsed:
                 print(
-                    f"[位置 {cur_pos}] 识别到文本但无法解析坐标: \"{full_text}\"，"
-                    "请调整位置重按 s，或按 k 跳过。"
+                    f"[位置 {cur_pos}] 未找到【坐标】信息，识别内容: \"{full_text}\"，"
+                    "请调整偏移或重按 s，空格请按 k 跳过。"
                 )
                 return
 
@@ -234,7 +268,6 @@ class BaotuScanner:
         grouped = defaultdict(list)
         for rec in self.records:
             grouped[rec["map"]].append(rec)
-        # 按数量从多到少排序
         return dict(sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0])))
 
     def print_summary(self):
@@ -329,7 +362,10 @@ class BaotuScanner:
     def run(self):
         print("\n" + "=" * 55)
         print("梦幻西游挖宝图分图辅助已启动！")
-        print(f"截图区域: 鼠标左下角起 宽 {REGION_WIDTH} x 高 {REGION_HEIGHT}")
+        print(
+            f"截图范围: 鼠标左{OFFSET_LEFT} / 右{OFFSET_RIGHT} / "
+            f"上{OFFSET_UP} / 下{OFFSET_DOWN} (放大 {UPSCALE_FACTOR}x 识别)"
+        )
         print(f"包裹规格: {BAG_ROWS} 行 x {BAG_COLS} 列 | 起始位置: (1, 0, 0)")
         print("操作键: [s]扫描  [k]跳过空格  [u]撤销  [n]下个包裹  [p]查看统计  [q/ESC]结束")
         print("=" * 55 + "\n")
