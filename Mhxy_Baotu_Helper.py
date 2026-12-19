@@ -1,5 +1,5 @@
 """
-梦幻西游挖宝图分图辅助工具 (OCR + 最小化截图范围 + 单行绿字直接识别)
+梦幻西游挖宝图分图辅助工具 (OCR + 最小化截图范围 + 单行绿字直接识别 + 特征字纠错)
 
 依赖安装 (Win7 / Win10 + Python 3.8.10):
     py -m pip install "numpy<1.25" "pillow<10.5" "mss<10" pynput "onnxruntime==1.14.1" "rapidocr-onnxruntime<1.3.20"
@@ -8,6 +8,7 @@
     1. 以管理员身份运行终端，执行: py mhxy_baotu_helper.py
     2. 在游戏包裹中，直接把鼠标【悬停在宝图图标上】让提示框弹出（无需移开鼠标），按 `s` 键扫描。
     3. 程序只截取鼠标正下方紧贴提示框文字的最小区域，单独裁切纯绿色坐标行并直接识别，
+       结合梦幻西游宝图地图库自动纠错（如 卡紫月 -> 朱紫国），
        按 4行 x 5列 的顺序记录位置 (batch, row, col)，从 (1, 0, 0) 到 (1, 3, 4)，
        满 20 格后自动进入下一个 batch (2, 0, 0)。
     4. 快捷键:
@@ -43,36 +44,34 @@ if sys.platform == "win32":
 
 import mss
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageFilter
 from pynput import keyboard, mouse
 from rapidocr_onnxruntime import RapidOCR
 
 # ==================== 硬编码配置区 ====================
 # 最小化截图范围（相对鼠标当前位置，单位：像素）
-# - OFFSET_LEFT / OFFSET_RIGHT: 相对鼠标向左、向右延伸的像素
-# - OFFSET_TOP: 从鼠标【下方】多少像素开始截（设为正数 35 可直接跳过上方包裹里的小旗子/果子图标）
-# - OFFSET_BOTTOM: 到鼠标【下方】多少像素结束（210 刚好覆盖提示框文字区，去掉底部杂物）
-# 最终截图尺寸仅 340 x 175；如个别位置截偏，微调这 4 个数字即可
+# 最终截图尺寸仅 340 x 175，直接跳过上方包裹图标与底部背景噪音
 OFFSET_LEFT = 120
 OFFSET_RIGHT = 220
 OFFSET_TOP = 35
 OFFSET_BOTTOM = 210
 
-# 纯绿字保留下限（越低保留越多笔画边缘，建议 20 ~ 35）
-GREEN_MIN_DIFF = 22
+# 纯绿字保留下限（调低至 15 可保留“朱”、“2”等较暗的绿字细笔画，避免断笔）
+GREEN_MIN_DIFF = 15
+GREEN_MIN_VAL = 55
 
-# 单行绿字裁切后缩放到的目标高度（PaddleOCR/RapidOCR 识别模型的最佳输入高度为 48px）
+# 单行绿字裁切后缩放到的目标高度（RapidOCR 识别模型最佳输入高度为 48px）
 TARGET_LINE_HEIGHT = 48
 
 # 单个包裹的行列数 (4行 x 5列 = 20格)
 BAG_ROWS = 4
 BAG_COLS = 5
 
-# 调试模式：开启后每次按 s 会在 debug_crops 保存原图和单行绿字裁切图，确认无误后改为 False
+# 调试模式：确认识别稳定后可改为 False
 SAVE_DEBUG_IMAGE = True
 DEBUG_IMAGE_DIR = "debug_crops"
 
-# 梦幻西游常见宝图地图名称（用于自动纠正轻微的 OCR 错别字）
+# 梦幻西游常见宝图地图名称（用于自动纠错）
 KNOWN_MAPS = [
     "建邺城",
     "傲来国",
@@ -220,7 +219,7 @@ class BaotuScanner:
     def _extract_green_line_image(cls, raw_img: Image.Image):
         """
         专门裁切出单独一行【白底黑字】的绿色坐标文字（如 朱紫国(187,21)），
-        并缩放到最适合 RapidOCR 单行直接识别（use_det=False）的尺寸。
+        缩放到 48px 高并做轻微笔画连笔加粗，防止低分辨率像素字断笔。
         """
         arr = np.array(raw_img, dtype=np.int16)
         r = arr[:, :, 0]
@@ -228,11 +227,11 @@ class BaotuScanner:
         b = arr[:, :, 2]
 
         green_diff = g - np.maximum(r, b)
-        valid = (green_diff >= GREEN_MIN_DIFF) & (g >= 75)
-        strength = np.where(valid, np.clip((green_diff - GREEN_MIN_DIFF + 20) * 3.0, 0, 255), 0)
+        valid = (green_diff >= GREEN_MIN_DIFF) & (g >= GREEN_MIN_VAL)
+        strength = np.where(valid, np.clip((green_diff - GREEN_MIN_DIFF + 25) * 3.2, 0, 255), 0)
         gray = (255 - strength).astype(np.uint8)
 
-        dark_mask = gray < 200
+        dark_mask = gray < 210
         box = cls._find_best_green_line_box(dark_mask)
         if box is None:
             return None
@@ -251,7 +250,10 @@ class BaotuScanner:
         new_w = max(1, int(round(line_img.width * scale)))
         line_img = line_img.resize((new_w, TARGET_LINE_HEIGHT), Image.BICUBIC)
 
-        margin = 8
+        # 轻微加粗 1px 连接低分辨率像素字的断笔（MinFilter 在白底黑字图上等效于笔画膨胀）
+        line_img = line_img.filter(ImageFilter.MinFilter(3))
+
+        margin = 10
         padded = Image.new("RGB", (line_img.width + margin * 2, line_img.height + margin * 2), (255, 255, 255))
         padded.paste(line_img, (margin, margin))
         return padded
@@ -284,9 +286,32 @@ class BaotuScanner:
 
     @staticmethod
     def _normalize_map_name(raw_name: str) -> str:
-        """利用模糊匹配纠正轻微的 OCR 汉字识别误差（如 建业城 -> 建邺城，人紫国 -> 朱紫国）。"""
+        """
+        结合梦幻西游宝图地图库进行智能纠错：
+        1. 精确匹配直接返回；
+        2. 字符位置 + 共有字打分匹配（例如“卡紫月”与“朱紫国”同为3字且第2字都是“紫”，直接纠回“朱紫国”）；
+        3. 兜底用 difflib 相似度匹配。
+        """
         if raw_name in KNOWN_MAPS:
             return raw_name
+
+        # 字符重合 + 同位置加权打分
+        best_map = None
+        best_score = 0.0
+        for cand in KNOWN_MAPS:
+            shared = len(set(raw_name) & set(cand))
+            if shared == 0:
+                continue
+            same_pos = sum(1 for a, b in zip(raw_name, cand) if a == b)
+            len_penalty = abs(len(raw_name) - len(cand)) * 0.6
+            score = same_pos * 3.0 + shared * 2.0 - len_penalty
+            if score > best_score:
+                best_score = score
+                best_map = cand
+
+        if best_map and best_score >= 2.0:
+            return best_map
+
         matches = difflib.get_close_matches(raw_name, KNOWN_MAPS, n=1, cutoff=0.45)
         return matches[0] if matches else raw_name
 
