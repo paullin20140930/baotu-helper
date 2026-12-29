@@ -22,13 +22,15 @@ if not "%errorlevel%"=="0" goto failed
 echo Testing ON and OFF states...
 "%AHK%" /ErrorStdOut "Hotkeys.ahk" --self-test
 if not "%errorlevel%"=="0" goto failed
-start "" "%AHK%" "Hotkeys.ahk"
+echo Launching hotkeys. Minimize this window while playing.
+"%AHK%" /ErrorStdOut "Hotkeys.ahk"
+if not "%errorlevel%"=="0" goto failed
 exit /b 0
 :missing
 echo Please extract the entire ZIP before launching.
 goto stop
 :failed
-echo AutoHotkey check failed. Please keep the error above.
+echo AutoHotkey failed with exit code %errorlevel%. Please keep the error above.
 :stop
 pause
 exit /b 1
