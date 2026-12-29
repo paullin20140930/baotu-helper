@@ -13,6 +13,18 @@ StatusGui.MarginX := 12
 StatusGui.MarginY := 7
 StatusGui.SetFont("s10 Bold", "Microsoft YaHei")
 StatusLabel := StatusGui.AddText("w148 Center", "快捷键已开启  ·  Esc")
+; 在隐藏窗口上测试两种状态，不发送键盘或鼠标事件。
+if A_Args.Length && A_Args[1] = "--self-test" {
+    Suspend(true)
+    UpdateHotkeyStatus()
+    if !A_IsSuspended || !InStr(StatusLabel.Text, "已关闭")
+        ExitApp(2)
+    Suspend(false)
+    UpdateHotkeyStatus()
+    if A_IsSuspended || !InStr(StatusLabel.Text, "已开启")
+        ExitApp(3)
+    ExitApp(0)
+}
 StatusGui.Show("Hide AutoSize")
 StatusGui.GetPos(,, &StatusWidth)
 MonitorGetWorkArea(MonitorGetPrimary(), , &WorkTop, &WorkRight)

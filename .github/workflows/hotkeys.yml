@@ -1,0 +1,31 @@
+name: AutoHotkey smoke test
+on:
+  push:
+    paths: ['*.ahk', 'tools/package_hotkeys.py', '.github/workflows/hotkeys.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build verified portable package
+        run: |
+          $url = python -c "from tools.package_hotkeys import URL; print(URL)"
+          Invoke-WebRequest -Uri $url -OutFile runtime.zip
+          python tools/package_hotkeys.py runtime.zip
+          Expand-Archive dist/Hotkeys-Win7.zip -DestinationPath portable
+      - name: Validate script and test both status labels
+        working-directory: portable
+        run: |
+          foreach ($bits in '32','64') {
+            $exe = ".\runtime\AutoHotkey$bits.exe"
+            foreach ($arguments in '/ErrorStdOut /Validate Hotkeys.ahk','/ErrorStdOut Hotkeys.ahk --self-test') {
+              $p = Start-Process $exe -ArgumentList $arguments -PassThru -Wait -NoNewWindow
+              if ($p.ExitCode -ne 0) { throw "AutoHotkey $bits failed with exit code $($p.ExitCode)" }
+            }
+          }
