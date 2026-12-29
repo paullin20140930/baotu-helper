@@ -6,4 +6,5 @@ __pycache__/
 /baotu_result_*.json
 /market_result.txt
 /.market-env/
-/dist/
+/dist/*
+!/dist/Hotkeys-Win7.zip
