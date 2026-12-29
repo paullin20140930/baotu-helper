@@ -13,24 +13,27 @@ StatusGui.MarginX := 12
 StatusGui.MarginY := 7
 StatusGui.SetFont("s10 Bold", "Microsoft YaHei")
 StatusLabel := StatusGui.AddText("w148 Center", "快捷键已开启  ·  Esc")
-; 在隐藏窗口上测试两种状态，不发送键盘或鼠标事件。
+; 先显示实际窗口，自检与正常启动共用同一条显示路径。
+UpdateHotkeyStatus()
+MonitorGetWorkArea(MonitorGetPrimary(), &WorkLeft, &WorkTop, &WorkRight, &WorkBottom)
+StatusX := Max(WorkLeft, WorkRight - Round(190 * A_ScreenDPI / 96))
+StatusGui.Show("NA AutoSize x" StatusX " y" (WorkTop + 16))
+if !DllCall("IsWindowVisible", "Ptr", StatusGui.Hwnd, "Int")
+    throw Error("快捷键浮窗未能显示")
+; 旧系统不支持透明效果时仍然保留状态显示。
+try WinSetTransparent(235, StatusGui.Hwnd)
+
 if A_Args.Length && A_Args[1] = "--self-test" {
-    Suspend(true)
-    UpdateHotkeyStatus()
+    ToggleHotkeys()
     if !A_IsSuspended || !InStr(StatusLabel.Text, "已关闭")
         ExitApp(2)
-    Suspend(false)
-    UpdateHotkeyStatus()
+    ToggleHotkeys()
     if A_IsSuspended || !InStr(StatusLabel.Text, "已开启")
         ExitApp(3)
     ExitApp(0)
 }
-StatusGui.Show("Hide AutoSize")
-StatusGui.GetPos(,, &StatusWidth)
-MonitorGetWorkArea(MonitorGetPrimary(), , &WorkTop, &WorkRight)
-StatusGui.Show("NA x" (WorkRight - StatusWidth - 16) " y" (WorkTop + 16))
-WinSetTransparent(235, StatusGui.Hwnd)
-UpdateHotkeyStatus()
+ToolTip("梦幻快捷键已启动 · Esc 切换")
+SetTimer(() => ToolTip(), -2200)
 ; 从托盘菜单暂停或恢复也要同步。
 SetTimer(UpdateHotkeyStatus, 250)
 
@@ -42,6 +45,8 @@ UpdateHotkeyStatus() {
         return
     StatusLabel.SetFont(suspended ? "cFF9292" : "c65EDB2")
     StatusLabel.Text := suspended ? "快捷键已关闭  ·  Esc" : "快捷键已开启  ·  Esc"
+    StatusLabel.Redraw()
+    A_IconTip := StatusLabel.Text
     lastState := suspended
 }
 
@@ -52,7 +57,12 @@ UpdateHotkeyStatus() {
 
 #SuspendExempt
 
-Esc:: {
+$Esc:: {
+    ToggleHotkeys()
+    KeyWait("Esc")
+}
+
+ToggleHotkeys() {
     global CancelRequested
 
     Suspend(-1)
