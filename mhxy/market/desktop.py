@@ -1,0 +1,313 @@
+"""Windows desktop interface. All Tk calls stay on the main thread."""
+import os
+from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from .batch import combine, render
+from .session import additions, correct, thresholds
+from .report import summaries
+
+
+def run_scan(paths, kind, events, known):
+    try:
+        data = additions(paths, kind, known, lambda msg: events.put(("progress", msg)))
+        events.put(("done", data))
+    except Exception as exc:
+        events.put(("error", str(exc)))
+
+
+class Market:
+    def __init__(self, root):
+        self.root = root
+        root.title("摆摊助手 · 梦幻西游")
+        root.geometry("1060x640")
+        root.minsize(800, 440)
+        root.configure(bg="#f1f5f8")
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        font = ("Microsoft YaHei UI", 10)
+        style.configure(".", font=font, background="#f1f5f8", foreground="#163347")
+        style.configure("Treeview", rowheight=34, background="white", fieldbackground="white")
+        style.configure("Treeview.Heading", padding=7, background="#e3edf3")
+        style.configure("TButton", padding=(12, 7))
+        style.configure("Primary.TButton", background="#08766e", foreground="white")
+        style.map("Primary.TButton", background=[("active", "#09605b"), ("disabled", "#8ea9a6")])
+        top = tk.Frame(root, bg="#143447", padx=20, pady=15)
+        top.pack(fill="x")
+        tk.Label(top, text="摆摊助手", font=(font[0], 17, "bold"),
+                 bg="#143447", fg="white").pack(side="left")
+        self.status = tk.StringVar(value="选择截图或文件夹，自动识别出售和求购摊位")
+        tk.Label(top, textvariable=self.status, font=font, bg="#143447",
+                 fg="#c9e7eb", anchor="w").pack(side="left", padx=22, fill="x", expand=True)
+        controls = ttk.Frame(root)
+        controls.pack(fill="x", padx=16, pady=14)
+        self.pick = ttk.Button(controls, text="添加截图", style="Primary.TButton", command=self.choose)
+        self.folder = ttk.Button(controls, text="扫描文件夹", command=self.directory)
+        self.kind = ttk.Combobox(controls, values=("自动识别", "全部出售", "全部求购"),
+                                 state="readonly", width=10)
+        self.kind.current(0)
+        for widget in (self.pick, self.folder, self.kind):
+            widget.pack(side="left", padx=4)
+        self.export = ttk.Button(controls, text="导出报告", command=self.save, state="disabled")
+        self.export.pack(side="right")
+        controls = ttk.Frame(root)
+        controls.pack(fill="x", padx=18, pady=(0, 10))
+        self.search = tk.StringVar()
+        self.search.trace_add("write", self.refresh)
+        ttk.Entry(controls, textvariable=self.search, width=20).pack(side="right", padx=8)
+        ttk.Label(controls, text="搜索物品").pack(side="right")
+        self.settings = ttk.Button(controls, text="比价设置", command=self.configure)
+        self.settings.pack(side="left", padx=4)
+        self.clear = ttk.Button(controls, text="清空", command=self.reset)
+        self.clear.pack(side="left")
+        self.scans, self.known = {}, {}
+        self.rules = (5, 10, 3)
+        self.rule_label = tk.StringVar()
+        self.show_rules()
+        ttk.Label(controls, textvariable=self.rule_label).pack(side="left")
+        self.tabs = ttk.Notebook(root)
+        self.tabs.pack(fill="both", expand=True, padx=18)
+        self.table = self.grid("比价结果", [("物品", 108), ("卖出建议", 245), ("建议摆摊价", 106),
+                                        ("最高求购", 104), ("摆摊分布", 203), ("求购分布", 135), ("中位数", 90)])
+        self.review = self.grid("待核对", [("截图", 240), ("未计入统计的原因", 540)])
+        self.details = self.grid("报价明细", [("物品", 160), ("类型", 100), ("原始单价", 140), ("截图", 360)])
+        self.sources = {}
+        self.rows = []
+        self.events = Queue()
+        self.result = None
+        bottom = ttk.Frame(root)
+        bottom.pack(fill="x", padx=18, pady=8)
+        self.edit = ttk.Button(bottom, text="修正选中记录", command=self.modify)
+        self.edit.pack(side="right")
+        self.remove = ttk.Button(bottom, text="移除此图", command=self.remove_image)
+        self.remove.pack(side="right", padx=6)
+        ttk.Label(bottom, text="扫描会追加并跳过重复图片。双击查看原图，在待核对或报价明细中修正。").pack(side="left")
+
+    def grid(self, title, columns):
+        frame = ttk.Frame(self.tabs)
+        self.tabs.add(frame, text=title)
+        ids = [name for name, _ in columns]
+        table = ttk.Treeview(frame, columns=ids, show="headings", selectmode="browse")
+        for name, width in columns:
+            table.heading(name, text=name, anchor="w")
+            table.column(name, width=width, minwidth=width, anchor="w")
+        for direction, side, fill in (("vertical", "right", "y"), ("horizontal", "bottom", "x")):
+            axis = fill + "view"
+            bar = ttk.Scrollbar(frame, orient=direction, command=getattr(table, axis))
+            bar.pack(side=side, fill=fill)
+            table.configure(**{fill + "scrollcommand": bar.set})
+        table.pack(fill="both", expand=True)
+        table.tag_configure("sell", foreground="#945305", background="#fff5dd")
+        table.tag_configure("buy", foreground="#00675b", background="#e0f6ee")
+        table.tag_configure("stripe", background="#f4f8fb")
+        table.bind("<Double-1>", self.open_source)
+        return table
+
+    def choose(self):
+        paths = filedialog.askopenfilenames(title="选择一张或多张摊位截图",
+                                             filetypes=[("截图", "*.png *.jpg *.jpeg *.bmp *.webp")])
+        if paths:
+            self.start(paths)
+
+    def directory(self):
+        path = filedialog.askdirectory(title="选择截图文件夹（包含子目录）")
+        if path:
+            self.start([path])
+
+    def start(self, paths):
+        for button in (self.pick, self.folder, self.export, self.kind, self.clear, self.edit, self.remove, self.settings):
+            button.configure(state="disabled")
+        self.status.set("正在准备识别，请稍候…")
+        kind = ("auto", "sell", "buy")[self.kind.current()]
+        Thread(target=run_scan, args=(paths, kind, self.events, self.known.copy()), daemon=True).start()
+        self.root.after(80, self.poll)
+
+    def poll(self):
+        try:
+            event, data = self.events.get_nowait()
+        except Empty:
+            event, data = "waiting", None
+        if event in ("waiting", "progress"):
+            if data:
+                self.status.set(data)
+            self.root.after(80, self.poll)
+            return
+        for button in (self.pick, self.folder, self.clear, self.edit, self.remove, self.settings):
+            button.configure(state="normal")
+        self.kind.configure(state="readonly")
+        if event == "error":
+            self.status.set("扫描失败，原有结果未更改")
+            messagebox.showerror("扫描失败", data)
+        else:
+            fresh, scans, skipped = data
+            self.known.update(fresh)
+            self.scans.update(scans)
+            self.search.set("")
+            self.recalculate()
+            if skipped:
+                self.status.set(self.status.get() + f"    跳过 {skipped} 张重复图")
+            self.tabs.select(0 if self.rows else 1)
+        if self.scans:
+            self.export.configure(state="normal")
+
+    def recalculate(self):
+        self.result = combine(self.scans)
+        entries, warnings, self.sources = self.result
+        self.rows = sorted(summaries(entries, *self.rules),
+                           key=lambda row: not row[1].startswith(("建议", "考虑")))
+        self.review.delete(*self.review.get_children())
+        self.pending = []
+        for path, (_, issues) in self.scans.items():
+            for index, issue in enumerate(issues):
+                self.review.insert("", "end", iid=str(len(self.pending)), values=(path.name, issue))
+                self.pending.append((path, index))
+        self.tabs.tab(1, text=f"待核对（{len(warnings)}）")
+        self.status.set(f"{len(self.scans)} 张截图    {len(entries)} 条报价    {len(self.rows)} 种物品")
+        self.refresh()
+
+    def reset(self):
+        if self.scans and messagebox.askyesno("清空本次扫描", "所有报价和修正都会清空，原图不受影响。继续吗？"):
+            self.scans.clear()
+            self.known.clear()
+            self.search.set("")
+            self.recalculate()
+            self.export.configure(state="disabled")
+            self.tabs.select(0)
+
+    def dialog(self, title, labels, values, apply, quote=False):
+        win = tk.Toplevel(self.root)
+        win.title(title)
+        win.transient(self.root)
+        win.resizable(False, False)
+        inputs = []
+        for i, (label, value) in enumerate(zip(labels, values)):
+            ttk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=14, pady=9)
+            if quote and i == 0:
+                field = ttk.Combobox(win, values=("出售", "求购"), state="readonly", width=20)
+                field.set(value)
+            else:
+                field = ttk.Entry(win, width=22)
+                field.insert(0, str(value))
+            field.grid(row=i, column=1, padx=14, pady=9)
+            inputs.append(field)
+
+        def submit(*_):
+            try:
+                apply([field.get().strip() for field in inputs])
+            except ValueError as exc:
+                messagebox.showerror("请检查输入", str(exc), parent=win)
+                return
+            win.destroy()
+            self.recalculate()
+
+        ttk.Button(win, text="确认并重新计算", command=submit).grid(row=3, columnspan=2, pady=12)
+        win.bind("<Return>", submit)
+        win.bind("<Escape>", lambda _: win.destroy())
+        win.grab_set()
+        inputs[0].focus_set()
+
+    def show_rules(self):
+        gap, consider, flat = self.rules
+        self.rule_label.set(f"秒卖差价 ≤ {flat}万或 ≤ {gap}%    考虑秒卖 ≤ {consider}%")
+
+    def configure(self):
+        def apply(values):
+            self.rules = thresholds(values)
+            self.show_rules()
+        self.dialog("比价设置", ("秒卖差价（%）", "考虑秒卖上限（%）", "秒卖绝对差价（万）"),
+                    self.rules, apply)
+
+    def selected(self):
+        tab = self.tabs.index("current")
+        pending = tab == 1
+        tree = self.review if pending else self.details
+        if tab == 0 or not tree.selection():
+            messagebox.showinfo("请选择记录", "请先在「待核对」或「报价明细」中选择一行。")
+            return
+        key = int(tree.selection()[0])
+        path, index = (self.pending if pending else self.visible)[key]
+        return path, index, pending
+
+    def remove_image(self):
+        selected = self.selected()
+        if not selected:
+            return
+        path = selected[0]
+        if messagebox.askyesno("移除此图", f"从本次统计移除 {path.name} 的全部报价和修正？原图不会被删除。"):
+            del self.scans[path]
+            del self.known[path]
+            self.recalculate()
+            if not self.scans:
+                self.export.configure(state="disabled")
+
+    def modify(self):
+        selected = self.selected()
+        if not selected:
+            return
+        path, index, pending = selected
+        if pending and not self.scans[path][1][index].startswith("第"):
+            messagebox.showinfo("整图未识别", "请移除此图，检查截图范围或指定摊位类型后重新添加。")
+            return
+        values = ("", "", "")
+        if not pending:
+            kind, name, price = self.scans[path][0][index]
+            values = ("出售" if kind == "sell" else "求购", name, price)
+
+        def apply(fields):
+            kind = {"出售": "sell", "求购": "buy"}.get(fields[0])
+            correct(self.scans, path, index, pending, kind, fields[1], fields[2])
+        self.dialog("人工核对 · " + path.name, ("摊位类型", "物品名称", "完整单价（非万）"),
+                    values, apply, quote=True)
+
+    def refresh(self, *_):
+        self.details.delete(*self.details.get_children())
+        self.visible = []
+        for path, (rows, _) in self.scans.items():
+            for index, (kind, name, price) in enumerate(rows):
+                if self.search.get().strip() in name:
+                    self.details.insert("", "end", iid=str(len(self.visible)),
+                                        values=(name, "出售" if kind == "sell" else "求购", price, path.name))
+                    self.visible.append((path, index))
+        self.table.delete(*self.table.get_children())
+        for i, (name, action, sell, buy, best, mid, target) in enumerate(self.rows):
+            if self.search.get().strip() not in name:
+                continue
+            tag = "stripe" if i % 2 else ""
+            if action.startswith("建议秒卖"):
+                tag = "buy"
+            elif action.startswith("建议摆摊"):
+                tag = "sell"
+            self.table.insert("", "end", iid=name, tags=(tag,),
+                              values=(name, action, target or "—", best or "—", sell, buy, mid or "—"))
+
+    def open_source(self, event):
+        key = event.widget.identify_row(event.y)
+        if not key:
+            return
+        if event.widget == self.review:
+            path = self.result[1][int(key)][0]
+        elif event.widget == self.details:
+            path = self.visible[int(key)][0]
+        elif key in self.sources:
+            path = self.sources[key][1]
+        else:
+            return
+        try:
+            os.startfile(str(path))
+        except OSError as exc:
+            messagebox.showerror("无法打开原图", str(exc))
+
+    def save(self):
+        path = filedialog.asksaveasfilename(defaultextension=".txt", initialfile="摆摊比价.txt",
+                                            filetypes=[("文本报告", "*.txt")])
+        if path:
+            try:
+                if Path(path).resolve() in self.scans:
+                    raise ValueError("不能覆盖输入截图")
+                Path(path).write_text(render(self.result, *self.rules), encoding="utf-8-sig")
+                self.status.set(f"已导出到 {path}")
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("导出失败", str(exc))
