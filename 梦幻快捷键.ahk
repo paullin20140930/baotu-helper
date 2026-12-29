@@ -6,6 +6,33 @@ CoordMode("Mouse", "Client")
 RunningMode := ""
 CancelRequested := false
 
+; 常驻状态栏：不激活窗口，分层窗口配合 WS_EX_TRANSPARENT 让鼠标穿透。
+StatusGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020", "梦幻快捷键状态")
+StatusGui.BackColor := "16232F"
+StatusGui.MarginX := 12
+StatusGui.MarginY := 7
+StatusGui.SetFont("s10 Bold", "Microsoft YaHei")
+StatusLabel := StatusGui.AddText("w148 Center", "快捷键已开启  ·  Esc")
+StatusGui.Show("Hide AutoSize")
+StatusGui.GetPos(,, &StatusWidth)
+MonitorGetWorkArea(MonitorGetPrimary(), , &WorkTop, &WorkRight)
+StatusGui.Show("NA x" (WorkRight - StatusWidth - 16) " y" (WorkTop + 16))
+WinSetTransparent(235, StatusGui.Hwnd)
+UpdateHotkeyStatus()
+; 从托盘菜单暂停或恢复也要同步。
+SetTimer(UpdateHotkeyStatus, 250)
+
+UpdateHotkeyStatus() {
+    global StatusLabel
+    static lastState := -1
+    suspended := A_IsSuspended
+    if suspended = lastState
+        return
+    StatusLabel.SetFont(suspended ? "cFF9292" : "c65EDB2")
+    StatusLabel.Text := suspended ? "快捷键已关闭  ·  Esc" : "快捷键已开启  ·  Esc"
+    lastState := suspended
+}
+
 
 ; ====================
 ; ESC 开关
@@ -21,8 +48,7 @@ Esc:: {
     if A_IsSuspended
         CancelRequested := true
 
-    ToolTip(A_IsSuspended ? "脚本已关闭" : "脚本已开启")
-    SetTimer(() => ToolTip(), -1500)
+    UpdateHotkeyStatus()
 }
 
 #SuspendExempt False
