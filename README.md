@@ -79,7 +79,7 @@
 需要 **Python 3.8+**。在 Windows (Python 3.8.10) 下推荐使用以下兼容版本命令安装依赖：
 
 ```bash
-py -m pip install "numpy<1.25" "pillow<10.5" "mss<10" pynput "onnxruntime==1.14.1" "rapidocr-onnxruntime<1.3.20"
+py -m pip install "numpy<1.25" "pillow<10.5" "mss<10" pynput "onnxruntime==1.14.1" "rapidocr-onnxruntime==1.4.4"
 ```
 
 Python 3.9+ 环境可直接安装：

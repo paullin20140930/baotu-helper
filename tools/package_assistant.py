@@ -1,5 +1,6 @@
 """Pack a Windows x64 app folder using the pre-built launcher, CPython and wheels."""
 from pathlib import Path
+from hashlib import sha256
 import tarfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -34,10 +35,13 @@ def build():
                     "python/include/", "python/libs/", "python/Scripts/")):
                     continue
                 put(name, py.extractfile(member).read())
-        wheels = sorted(BUILD.glob("*.whl"))
-        if len(wheels) != 19:
-            raise ValueError("Expected 17 market dependencies plus mss and pynput")
-        for path in wheels:
+        # Only include verified versions, even if a previous build left old wheels.
+        available = {sha256(p.read_bytes()).hexdigest(): p for p in BUILD.glob("*.whl")}
+        for line in (ROOT / "windows/requirements.lock").read_text().splitlines():
+            requirement, digest = line.split(" --hash=sha256:")
+            if digest not in available:
+                raise ValueError(f"Missing or invalid wheel: {requirement}")
+            path = available[digest]
             with ZipFile(path) as wheel:
                 for name in wheel.namelist():
                     if not name.endswith("/") and ".data/" not in name:

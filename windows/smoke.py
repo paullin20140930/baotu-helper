@@ -24,7 +24,15 @@ for name in ("打图", "摆摊", "快捷键"):
     root.update()
 root.destroy()
 engine = create_engine()
-assert scan(next(Path("Samples").glob("test_img1*")), engine)[0]
+for pattern, expected in [
+    ("test_img1*", ("sell", "否定信仰", 498888)),
+    ("test_img4*", ("buy", "连击", 500000)),
+]:
+    sample = next(Path("Samples").glob(pattern))
+    rows, issues = scan(sample, engine)
+    print(f"{sample.name}: {len(rows)} quotes, {len(issues)} warnings", flush=True)
+    if expected not in rows:
+        raise AssertionError(ascii((sample.name, expected, rows[:3], issues[:3])))
 import mss
 from pynput import keyboard, mouse
 subprocess.run(["hotkeys/AutoHotkey64.exe", "/ErrorStdOut", "hotkeys/SuiteHotkeys.ahk",
