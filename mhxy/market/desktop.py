@@ -263,7 +263,7 @@ class Market:
                 overlay.destroy()
         if not selected or not self.active or not self.watcher:
             return
-        # box = selected[0]
+        box = selected[0]
         # screen_box = (left+box[0], top+box[1], left+box[2], top+box[3])
         # if watch.window_program(screen_box) != program:
         #     self.status.set("请在按 S 时所在的游戏窗口内框选。")
