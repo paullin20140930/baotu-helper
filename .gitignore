@@ -5,3 +5,5 @@ __pycache__/
 /debug_crops/
 /baotu_result_*.json
 /market_result.txt
+/.market-env/
+/dist/
