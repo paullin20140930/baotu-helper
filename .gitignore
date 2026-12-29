@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+/map_templates/
+/debug_crops/
+/baotu_result_*.json

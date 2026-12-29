@@ -1,4 +1,4 @@
-# 梦幻西游挖宝图分图辅助工具 (`mhxy_baotu_helper.py`)
+# 梦幻西游挖宝图分图辅助工具 (`Mhxy_Baotu_Helper.py`)
 
 本工具采用 **RapidOCR + 自动学习像素形状模板** 双引擎，将多个包裹中的宝图按 **19 个标准地图名** 自动分组，记录每张宝图的 `(row, col, batch)` 位置（全部从 `1` 开始），并在扫描结束后自动弹出临时 `.txt` 清单方便逐行核销，关闭脚本窗口后自动清理临时文件。
 
@@ -26,7 +26,7 @@ pip install mss pillow numpy pynput rapidocr-onnxruntime
 在脚本所在目录打开终端并运行：
 
 ```bash
-py mhxy_baotu_helper.py
+py Mhxy_Baotu_Helper.py
 ```
 
 看到 `梦幻西游挖宝图分图辅助已启动！` 后即可切回游戏窗口开始扫描。
@@ -77,9 +77,19 @@ py mhxy_baotu_helper.py
 
 ## 7. 常用配置参数
 
-均位于 `mhxy_baotu_helper.py` 顶部的「硬编码配置区」：
+配置集中在 `mhxy/baotu/config.py`。
 
 - **`OFFSET_LEFT / OFFSET_RIGHT / OFFSET_TOP / OFFSET_BOTTOM`**：相对鼠标的截图范围（默认 `120 / 220 / 35 / 210`，即 `340 × 175`）。
 - **`SLOW_SCAN_HINT_DELAY`**：慢速识别提示延迟秒数（默认 `2.0`）。
 - **`TEMPLATE_MATCH_THRESHOLD`**：形状模板命中阈值（默认 `0.58`）。
 - **`SAVE_FAILED_DEBUG`**：默认 `True`，仅在识别失败时保存原图与绿字图到 `debug_crops/` 方便排查。
+
+## 8. 代码结构与测试
+
+在仓库根目录运行 `python -m mhxy.baotu`，也可以沿用原脚本启动。请保留整个 `mhxy/` 目录。模板、调试截图和 JSON 结果仍相对于启动时的工作目录读写。
+
+- `mhxy/capture.py` 负责屏幕区域截图和 Windows DPI 设置。
+- `mhxy/ocr.py` 负责创建 RapidOCR 引擎和解析文本结果。需要文字位置的功能可以直接使用引擎返回的原始框坐标。
+- `mhxy/baotu/` 包含挖宝图专用逻辑。扫描流程和快捷键在 `scanner.py`，绿字处理在 `recognition.py`，地名匹配在 `locations.py`，模板读写和匹配在 `templates.py`。
+
+安装依赖后运行 `python -m unittest discover -v`。测试使用模拟 OCR 和临时模板目录，无需启动游戏或授权录屏。
