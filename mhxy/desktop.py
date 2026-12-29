@@ -63,7 +63,7 @@ class Assistant:
             label(inner, title, 16, INK, "bold").pack(anchor="w", pady=(14, 6))
             label(inner, description, 11, MUTED, justify="left").pack(anchor="w")
             button(inner, action + "  ›", lambda name=title: self.show(name), color).pack(fill="x", pady=(22, 0))
-        label(area, "返回首页会暂停打图，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
+        label(area, "返回首页会暂停打图和摆摊，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
 
     def leave(self):
         if self.active is None:
@@ -104,7 +104,10 @@ class Assistant:
             self.back.pack_forget()
         else:
             self.back.pack(side="right")
-        self.pages[name][0].pack(fill="both", expand=True)
+        frame, page = self.pages[name]
+        frame.pack(fill="both", expand=True)
+        if hasattr(page, "enter"):
+            page.enter()
 
     def close(self):
         if "摆摊" in self.pages and self.pages["摆摊"][1].scans:

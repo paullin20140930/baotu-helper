@@ -1,5 +1,7 @@
 """Windows desktop interface. All Tk calls stay on the main thread."""
 import os
+import ctypes
+import sys
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -7,6 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .batch import combine, render
+from . import watch
 from .session import additions, correct, thresholds
 from .report import summaries
 
@@ -40,22 +43,28 @@ class Market:
         top.pack(fill="x")
         tk.Label(top, text="摆摊助手", font=(font[0], 17, "bold"),
                  bg="#143447", fg="white").pack(side="left")
-        self.status = tk.StringVar(value="选择截图或文件夹，自动识别出售和求购摊位")
+        self.status = tk.StringVar(value="切回游戏按 S 截图，自动识别出售和求购摊位")
         tk.Label(top, textvariable=self.status, font=font, bg="#143447",
                  fg="#c9e7eb", anchor="w").pack(side="left", padx=22, fill="x", expand=True)
         controls = ttk.Frame(root)
         controls.pack(fill="x", padx=16, pady=14)
-        self.pick = ttk.Button(controls, text="添加截图", style="Primary.TButton", command=self.choose)
-        self.folder = ttk.Button(controls, text="扫描文件夹", command=self.directory)
+        self.folder = ttk.Button(controls, text="选择目录", command=self.directory)
+        self.region = ttk.Button(controls, text="框选摊位", command=self.select_region)
+        self.monitor = ttk.Button(controls, text="开始监控", style="Primary.TButton", command=self.toggle_watch)
+        self.manual = ttk.Button(controls, text="手动扫描", command=self.manual_scan)
         self.kind = ttk.Combobox(controls, values=("自动识别", "全部出售", "全部求购"),
                                  state="readonly", width=10)
         self.kind.current(0)
-        for widget in (self.pick, self.folder, self.kind):
+        for widget in (self.folder, self.region, self.monitor, self.manual, self.kind):
             widget.pack(side="left", padx=4)
         self.export = ttk.Button(controls, text="导出报告", command=self.save, state="disabled")
         self.export.pack(side="right")
         controls = ttk.Frame(root)
         controls.pack(fill="x", padx=18, pady=(0, 10))
+        self.info = tk.StringVar()
+        ttk.Label(controls, textvariable=self.info, foreground="#08766e").pack(side="left", fill="x", expand=True)
+        controls = ttk.Frame(root)
+        controls.pack(fill="x", padx=18, pady=(0, 8))
         self.search = tk.StringVar()
         self.search.trace_add("write", self.refresh)
         ttk.Entry(controls, textvariable=self.search, width=20).pack(side="right", padx=8)
@@ -87,6 +96,15 @@ class Market:
         self.remove.pack(side="right", padx=6)
         ttk.Label(bottom, text="扫描会追加并跳过重复图片。双击查看原图，在待核对或报价明细中修正。").pack(side="left")
 
+        self.directory_path, self.box, self.program = watch.load_settings()
+        self.watcher = self.key_timer = self.watch_timer = None
+        self.busy = self.active = self.paused = False
+        self.capture_events = Queue()
+        self.last_key = False
+        self.describe()
+        if not embedded:
+            self.enter()
+
     def grid(self, title, columns):
         frame = ttk.Frame(self.tabs)
         self.tabs.add(frame, text=title)
@@ -107,19 +125,184 @@ class Market:
         table.bind("<Double-1>", self.open_source)
         return table
 
-    def choose(self):
-        paths = filedialog.askopenfilenames(title="选择一张或多张摊位截图",
-                                             filetypes=[("截图", "*.png *.jpg *.jpeg *.bmp *.webp")])
-        if paths:
-            self.start(paths)
+    def describe(self):
+        self.monitor.configure(text="暂停监控" if self.watcher else "开始监控")
+        self.folder.configure(text="更改目录" if self.directory_path else "选择目录")
+        if not self.directory_path:
+            self.info.set("第一步：选择保存目录，再框选摊位区域。")
+            return
+        mode = "监控中" if self.watcher else "已暂停"
+        area = "未框选区域"
+        if self.box:
+            x, y, right, bottom = self.box
+            area = f"S 截图 · {right-x}×{bottom-y}" if self.watcher else "S 已停用"
+        self.info.set(f"{mode}   |   {area}   |   {self.directory_path}")
+
+    def enter(self):
+        self.active = True
+        if not self.paused and self.directory_path:
+            self.begin_watch()
+
+    def leave(self):
+        self.active = False
+        self.stop_watch()
+        return True
+
+    def stop_watch(self):
+        for token in (self.key_timer, self.watch_timer):
+            if token is not None:
+                self.root.after_cancel(token)
+        self.watcher = self.key_timer = self.watch_timer = None
+        self.describe()
+
+    def begin_watch(self):
+        self.stop_watch()
+        if not self.active:
+            return
+        if not self.directory_path:
+            self.directory()
+            return
+        try:
+            self.watcher = watch.FolderWatch(self.directory_path)
+        except OSError as exc:
+            self.status.set(f"无法监控，请重新选择目录：{exc}")
+            return
+        self.paused = False
+        self.last_key = watch.s_down()
+        self.describe()
+        self.key_timer = self.root.after(20, self.check_key)
+        self.watch_timer = self.root.after(600, self.check_folder)
+
+    def toggle_watch(self):
+        if self.watcher:
+            self.paused = True
+            self.stop_watch()
+        else:
+            self.begin_watch()
 
     def directory(self):
-        path = filedialog.askdirectory(title="选择截图文件夹（包含子目录）")
+        path = filedialog.askdirectory(title="选择摊位截图保存目录", initialdir=str(self.directory_path or Path.home()))
         if path:
-            self.start([path])
+            self.directory_path = Path(path).resolve()
+            self.begin_watch()
+            self.remember()
+            if self.watcher:
+                self.status.set("已开始监控新增截图。已有图片请点「手动扫描」。")
 
-    def start(self, paths):
-        for button in (self.pick, self.folder, self.export, self.kind, self.clear, self.edit, self.remove, self.settings):
+    def remember(self):
+        try:
+            watch.save_settings(self.directory_path, self.box, self.program)
+        except OSError as exc:
+            messagebox.showwarning("未能记住设置", str(exc))
+
+    def manual_scan(self):
+        if not self.directory_path:
+            self.directory()
+        if self.directory_path:
+            self.start([self.directory_path])
+
+    def select_region(self):
+        if not self.directory_path:
+            self.directory()
+        if not self.directory_path:
+            return
+        if sys.platform != "win32":
+            messagebox.showinfo("框选摊位", "屏幕截图功能需要 Windows。")
+            return
+        self.stop_watch()
+        window = self.root.winfo_toplevel()
+        window.withdraw()
+        try:
+            user = ctypes.windll.user32
+            left, top, width, height = (user.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+            overlay = tk.Toplevel(window)
+            overlay.overrideredirect(True)
+            overlay.geometry(f"{width}x{height}+{left}+{top}")
+            overlay.attributes("-topmost", True, "-alpha", .35)
+            canvas = tk.Canvas(overlay, bg="black", cursor="crosshair", highlightthickness=0)
+            canvas.pack(fill="both", expand=True)
+            canvas.create_text(25-left, 25-top, anchor="nw", fill="white", font=("Microsoft YaHei UI", 17),
+                               text="拖动框选摊位，包含标题和所有单价。右键取消。")
+            start = []
+            rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=5)
+            def press(event):
+                start[:] = [event.x_root, event.y_root]
+            def drag(event):
+                if start:
+                    canvas.coords(rect, start[0]-left, start[1]-top, event.x, event.y)
+            def finish(event):
+                if not start:
+                    return
+                x, y = start
+                box = (min(x, event.x_root), min(y, event.y_root),
+                       max(x, event.x_root), max(y, event.y_root))
+                if watch.valid_box(box):
+                    overlay.withdraw()
+                    overlay.update_idletasks()
+                    program = watch.window_program(box)
+                    if program:
+                        self.box, self.program = box, program
+                        self.paused = False
+                        self.status.set(f"已框选 {Path(program).name}，切回游戏按 S 截图。")
+                    else:
+                        self.status.set("未能获取游戏窗口，请检查权限后重新框选。")
+                    overlay.destroy()
+                else:
+                    canvas.itemconfigure(rect, outline="red")
+            canvas.bind("<ButtonPress-1>", press)
+            canvas.bind("<B1-Motion>", drag)
+            canvas.bind("<ButtonRelease-1>", finish)
+            overlay.bind("<Button-3>", lambda _: overlay.destroy())
+            overlay.bind("<Escape>", lambda _: overlay.destroy())
+            overlay.focus_force()
+            overlay.wait_window()
+        finally:
+            window.deiconify()
+            self.remember()
+            if not self.paused:
+                self.begin_watch()
+
+    def check_key(self):
+        self.key_timer = None
+        if not self.active or not self.watcher:
+            return
+        down = watch.s_down()
+        if down and not self.last_key and self.box and watch.can_capture(self.program, self.box):
+            folder, box = self.directory_path, self.box
+            def capture():
+                try:
+                    self.capture_events.put((True, watch.save_capture(folder, box)))
+                except Exception as exc:
+                    self.capture_events.put((False, str(exc)))
+            Thread(target=capture, daemon=True).start()
+        self.last_key = down
+        while not self.capture_events.empty():
+            ok, value = self.capture_events.get_nowait()
+            self.status.set(f"已保存 {value.name}" if ok else f"截图失败：{value}")
+            if ok:
+                self.root.bell()
+        self.key_timer = self.root.after(20, self.check_key)
+
+    def check_folder(self):
+        self.watch_timer = None
+        if not self.active or not self.watcher:
+            return
+        if not self.busy and not self.root.grab_current():
+            try:
+                ready = self.watcher.ready()
+                if ready:
+                    self.watcher.mark(ready)
+                    self.start(ready, automatic=True)
+            except OSError as exc:
+                self.stop_watch()
+                self.status.set(f"监控停止，请检查目录：{exc}")
+                return
+        self.watch_timer = self.root.after(600, self.check_folder)
+
+    def start(self, paths, automatic=False):
+        self.busy = True
+        self.automatic = automatic
+        for button in (self.manual, self.folder, self.export, self.kind, self.clear, self.edit, self.remove, self.settings):
             button.configure(state="disabled")
         self.status.set("正在准备识别，请稍候…")
         kind = ("auto", "sell", "buy")[self.kind.current()]
@@ -136,21 +319,27 @@ class Market:
                 self.status.set(data)
             self.root.after(80, self.poll)
             return
-        for button in (self.pick, self.folder, self.clear, self.edit, self.remove, self.settings):
+        self.busy = False
+        for button in (self.manual, self.folder, self.clear, self.edit, self.remove, self.settings):
             button.configure(state="normal")
         self.kind.configure(state="readonly")
         if event == "error":
             self.status.set("扫描失败，原有结果未更改")
-            messagebox.showerror("扫描失败", data)
+            if self.automatic:
+                self.status.set(f"自动扫描失败，请手动重试：{data}")
+            else:
+                messagebox.showerror("扫描失败", data)
         else:
             fresh, scans, skipped = data
             self.known.update(fresh)
             self.scans.update(scans)
-            self.search.set("")
+            if not self.automatic:
+                self.search.set("")
             self.recalculate()
             if skipped:
                 self.status.set(self.status.get() + f"    跳过 {skipped} 张重复图")
-            self.tabs.select(0 if self.rows else 1)
+            if not self.automatic:
+                self.tabs.select(0 if self.rows else 1)
         if self.scans:
             self.export.configure(state="normal")
 

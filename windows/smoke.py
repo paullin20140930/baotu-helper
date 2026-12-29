@@ -15,13 +15,19 @@ for name in ("打图", "摆摊", "快捷键"):
     root.update()
     assert app.pages[name][0].winfo_ismapped()
     if name == "摆摊":
-        app.pages[name][1].configure()
+        market = app.pages[name][1]
+        market.directory_path = Path("Samples").resolve()
+        market.begin_watch()
+        assert market.watcher is not None and market.key_timer is not None
+        market.configure()
         root.update()
         for widget in app.pages[name][0].winfo_children():
             if isinstance(widget, tk.Toplevel):
                 widget.destroy()
     app.show("首页")
     root.update()
+    if name == "摆摊":
+        assert not market.active and market.key_timer is None and market.watch_timer is None
 root.destroy()
 engine = create_engine()
 for pattern, expected in [
