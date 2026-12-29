@@ -91,5 +91,6 @@ py Mhxy_Baotu_Helper.py
 - `mhxy/capture.py` 负责屏幕区域截图和 Windows DPI 设置。
 - `mhxy/ocr.py` 负责创建 RapidOCR 引擎和解析文本结果。需要文字位置的功能可以直接使用引擎返回的原始框坐标。
 - `mhxy/baotu/` 包含挖宝图专用逻辑。扫描流程和快捷键在 `scanner.py`，绿字处理在 `recognition.py`，地名匹配在 `locations.py`，模板读写和匹配在 `templates.py`。
+- `tests/fixtures/market/sell/` 保存 3 张出售摊位截图（四列），`tests/fixtures/market/buy/` 保存 2 张求购摊位截图（两列）。这些样图用于后续摆摊识别。
 
 安装依赖后运行 `python -m unittest discover -v`。测试使用模拟 OCR 和临时模板目录，无需启动游戏或授权录屏。
