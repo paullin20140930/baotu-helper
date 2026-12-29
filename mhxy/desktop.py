@@ -1,4 +1,4 @@
-"""Single-window launcher. Game keyboard listeners belong to the visible page."""
+"""Single-window launcher. Hotkeys run independently of page navigation."""
 import ctypes
 from pathlib import Path
 import subprocess
@@ -63,7 +63,7 @@ class Assistant:
             label(inner, title, 16, INK, "bold").pack(anchor="w", pady=(14, 6))
             label(inner, description, 11, MUTED, justify="left").pack(anchor="w")
             button(inner, action + "  ›", lambda name=title: self.show(name), color).pack(fill="x", pady=(22, 0))
-        label(area, "返回首页会停止游戏按键监听，扫描记录保留到退出软件。", 10, MUTED).pack(anchor="w", pady=(18, 0))
+        label(area, "返回首页会暂停打图，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
 
     def leave(self):
         if self.active is None:
@@ -74,6 +74,10 @@ class Assistant:
         frame.pack_forget()
         return True
 
+    def hotkeys_running(self):
+        page = self.pages.get("快捷键")
+        return page is not None and page[1].proc is not None
+
     def show(self, name):
         if name not in self.pages:
             frame = tk.Frame(self.body, bg=BG)
@@ -82,7 +86,7 @@ class Assistant:
                     page = self.home(frame)
                 elif name == "打图":
                     from .baotu.desktop import Treasure
-                    page = Treasure(frame)
+                    page = Treasure(frame, self.hotkeys_running)
                 elif name == "摆摊":
                     from .market.desktop import Market
                     page = Market(frame, embedded=True)
@@ -116,6 +120,8 @@ class Assistant:
                     return
                 treasure.scanner.save_results()
         if self.leave():
+            if "快捷键" in self.pages:
+                self.pages["快捷键"][1].stop()
             self.root.destroy()
 
 
@@ -129,7 +135,7 @@ class Hotkeys:
         panel.pack(expand=True, fill="x", padx=50)
         self.status = label(panel, "快捷键未启动", 18, INK, "bold")
         self.status.pack(anchor="w")
-        label(panel, "开启后数字键对前台窗口生效。切换到聊天或其他软件前，请先按 Esc 暂停。", 10, MUTED).pack(anchor="w", pady=10)
+        label(panel, "返回首页后快捷键仍生效，可同时打图。聊天或输入价格前请按 Esc 暂停。", 10, MUTED).pack(anchor="w", pady=10)
         for key, text in [("1 / 2", "人物和宠物依次执行 Alt + Q / Alt + D，轮换四个窗口"),
                           ("3", "组队，手动选择目标"), ("4", "移动到第一个对话选项"),
                           ("Esc", "暂停或恢复快捷键，右上角浮窗同步显示")]:
@@ -141,7 +147,7 @@ class Hotkeys:
         controls.pack(fill="x", pady=(16, 0))
         self.toggle = button(controls, "启动快捷键", self.switch)
         self.toggle.pack(side="left")
-        button(controls, "停止", self.leave, MUTED).pack(side="left", padx=10)
+        button(controls, "停止", self.stop, MUTED).pack(side="left", padx=10)
         label(panel, "如果游戏以管理员身份运行，请退出助手，右键主程序选择「以管理员身份运行」。", 10, MUTED).pack(anchor="w", pady=(12, 0))
 
     def switch(self):
@@ -176,7 +182,7 @@ class Hotkeys:
             self.toggle.configure(state="disabled")
         self.timer = self.frame.after(250, self.poll)
 
-    def leave(self):
+    def stop(self):
         if self.timer:
             self.frame.after_cancel(self.timer)
             self.timer = None

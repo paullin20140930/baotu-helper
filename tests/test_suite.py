@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from mhxy.baotu.desktop import Treasure, command_for
+from mhxy.baotu.desktop import Treasure, command_for, physical_key
 from mhxy.desktop import Assistant, Hotkeys
 
 
@@ -32,9 +32,35 @@ class SuiteTests(unittest.TestCase):
         proc = Mock()
         page.proc, page.hwnd, page.timer = proc, None, None
         page.status, page.toggle = Mock(), Mock()
-        self.assertTrue(page.leave())
+        self.assertTrue(page.stop())
         proc.wait.assert_called_once()
         self.assertIsNone(page.proc)
+
+    def test_hotkeys_survive_home_and_treasure_until_exit(self):
+        app = Assistant.__new__(Assistant)
+        hotkeys = Hotkeys.__new__(Hotkeys)
+        hotkeys.proc = Mock()
+        hotkeys.stop = Mock()
+        app.root, app.back, app.caption = Mock(), Mock(), Mock()
+        treasure = Mock(busy=False, editing=False, scanner=None)
+        app.pages = {"快捷键": (Mock(), hotkeys), "首页": (Mock(), None),
+                     "打图": (Mock(), treasure)}
+        app.active = "快捷键"
+        app.show("首页")
+        app.show("打图")
+        self.assertTrue(app.hotkeys_running())
+        hotkeys.stop.assert_not_called()
+        app.close()
+        hotkeys.stop.assert_called_once()
+        app.root.destroy.assert_called_once()
+
+    def test_macro_cannot_finish_scan(self):
+        keyboard = SimpleNamespace(Key=SimpleNamespace(esc=object(), space=object()))
+        self.assertIsNone(command_for(keyboard.Key.esc, keyboard, True))
+        self.assertEqual(command_for(SimpleNamespace(char="q"), keyboard, True), "finish")
+        for flags in (0x10, 0x20, 0x30):
+            self.assertFalse(physical_key(0, SimpleNamespace(flags=flags)))
+        self.assertTrue(physical_key(0, SimpleNamespace(flags=0)))
 
     def test_navigation_preserves_cached_market(self):
         app = Assistant.__new__(Assistant)

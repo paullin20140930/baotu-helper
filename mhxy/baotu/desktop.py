@@ -9,17 +9,24 @@ from .locations import GOLDEN_LOCATIONS
 from .scanner import BaotuScanner
 
 
-def command_for(key, keyboard):
+def physical_key(message, data):
+    # Windows low-level keyboard hook: ignore injected keys and Alt combinations.
+    # In particular the battle macro sends Alt+Q, which must not end a scan.
+    return not (data.flags & (0x10 | 0x20))
+
+
+def command_for(key, keyboard, hotkeys_running=False):
     if key == keyboard.Key.space:
         return "skip"
     if key == keyboard.Key.esc:
-        return "finish"
+        return None if hotkeys_running else "finish"
     return {"s": "scan", "u": "undo", "e": "edit", "n": "next",
             "p": "summary", "q": "finish"}.get((getattr(key, "char", None) or "").lower())
 
 
 class Treasure:
-    def __init__(self, frame):
+    def __init__(self, frame, hotkeys_running):
+        self.hotkeys_running = hotkeys_running
         self.frame = frame
         self.scanner = self.listener = None
         self.events = queue.Queue()
@@ -36,7 +43,7 @@ class Treasure:
         self.finish_button.pack(side="right", padx=10)
         self.status = label(frame, "点击开始后，切回游戏，将鼠标悬停在宝图上并按 S。", 11, JADE)
         self.status.pack(anchor="w", padx=20)
-        label(frame, "S 扫描    空格 跳过    U 撤销    E 修订    N 换包    P 查看分组    Q / Esc 结束",
+        label(frame, "S 扫描    空格 跳过    U 撤销    E 修订    N 换包    P 查看分组    Q 结束（快捷键运行时 Esc 仅切换快捷键）",
               10, MUTED).pack(anchor="w", padx=20, pady=10)
         controls = tk.Frame(frame, bg=BG)
         controls.pack(side="bottom", fill="x", padx=20, pady=12)
@@ -77,16 +84,17 @@ class Treasure:
         held = set()
 
         def press(key):
-            cmd = command_for(key, keyboard)
+            cmd = command_for(key, keyboard, self.hotkeys_running())
             if cmd and cmd not in held:
                 held.add(cmd)
                 if not self.editing and (not self.busy or cmd == "finish"):
                     self.events.put(("key", generation, cmd))
 
         def release(key):
-            held.discard(command_for(key, keyboard))
+            held.discard(command_for(key, keyboard, self.hotkeys_running()))
 
-        self.listener = keyboard.Listener(on_press=press, on_release=release)
+        self.listener = keyboard.Listener(on_press=press, on_release=release,
+                                          win32_event_filter=physical_key)
         self.listener.start()
         self.start_button.configure(text="暂停扫描")
         self.status.configure(text="正在监听游戏按键，等待扫描…")
