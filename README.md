@@ -1,6 +1,6 @@
 # 梦幻助手 · Windows 三合一版
 
-打图、摆摊、快捷键共用一个软件窗口。
+**[下载 MHXY-Win7-x64.zip](https://github.com/paullin20140930/baotu-helper/releases/latest/download/MHXY-Win7-x64.zip)**（约 96 MB）。也可在 [Releases](https://github.com/paullin20140930/baotu-helper/releases) 的 Assets 下选择这个文件，避免下载源码包。适用于 Windows 7 SP1 64 位环境，打图、摆摊、快捷键共用一个软件窗口。
 
 ## 第一次使用
 
@@ -186,3 +186,9 @@ py Mhxy_Baotu_Helper.py
 - `tests/fixtures/market/sell/` 保存 3 张出售摊位截图（四列），`tests/fixtures/market/buy/` 保存 2 张求购摊位截图（两列）。这些样图用于摆摊识别回归测试。
 
 安装依赖后运行 `python -m unittest discover -v`。测试使用模拟 OCR 和临时模板目录，无需启动游戏或授权录屏。
+
+## 发布三合一版
+
+将 `windows/VERSION` 中的版本号更新为新的三段数字（例如 `1.0.1`），随代码一起推送到 `main`。普通代码推送不会创建版本。三合一 ZIP 不提交到 Git。
+
+[Windows assistant release](https://github.com/paullin20140930/baotu-helper/actions/workflows/assistant.yml) 会构建便携包，在 Windows 上打开三个页面并检查 OCR 和快捷键自检，成功后将同一份 ZIP 发布到 GitHub Releases。需要启用 GitHub Actions 并允许发布任务写入仓库内容。失败后可在 Actions 页面重新运行或从 main 手动触发，不会覆盖已发布版本。

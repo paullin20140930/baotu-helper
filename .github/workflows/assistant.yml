@@ -1,0 +1,72 @@
+name: Windows assistant release
+on:
+  push:
+    branches: [main]
+    paths: ['windows/VERSION']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assistant-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version=$(cat windows/VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sh windows/prepare.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assistant
+          path: dist/MHXY-Win7-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: assistant
+      - name: Check packaged desktop pages, OCR and AutoHotkey
+        run: |
+          Expand-Archive MHXY-Win7-x64.zip -DestinationPath test-app
+          Copy-Item windows/smoke.py test-app/MHXY
+          Set-Location test-app/MHXY
+          .\python\python.exe -E -s -B smoke.py
+
+  publish:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: assistant
+      - name: Publish the tested ZIP without replacing existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release create "$TAG" MHXY-Win7-x64.zip --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "梦幻助手 $TAG" \
+            --notes '打图、摆摊和快捷键三合一。请下载 MHXY-Win7-x64.zip，完整解压后双击「梦幻助手.exe」。面向 Windows 7 SP1 x64，自动测试使用 GitHub 托管的 Windows 环境，未验证 Win7 游戏联动。'
