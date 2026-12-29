@@ -8,3 +8,4 @@ __pycache__/
 /.market-env/
 /dist/*
 !/dist/Hotkeys-Win7.zip
+!/dist/Market-Win7-x64.zip
