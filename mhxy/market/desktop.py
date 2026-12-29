@@ -20,11 +20,12 @@ def run_scan(paths, kind, events, known):
 
 
 class Market:
-    def __init__(self, root):
+    def __init__(self, root, embedded=False):
         self.root = root
-        root.title("摆摊助手 · 梦幻西游")
-        root.geometry("1060x640")
-        root.minsize(800, 440)
+        if not embedded:
+            root.title("摆摊助手 · 梦幻西游")
+            root.geometry("1060x640")
+            root.minsize(800, 440)
         root.configure(bg="#f1f5f8")
         style = ttk.Style(root)
         style.theme_use("clam")
@@ -180,7 +181,7 @@ class Market:
     def dialog(self, title, labels, values, apply, quote=False):
         win = tk.Toplevel(self.root)
         win.title(title)
-        win.transient(self.root)
+        win.transient(self.root.winfo_toplevel())
         win.resizable(False, False)
         inputs = []
         for i, (label, value) in enumerate(zip(labels, values)):

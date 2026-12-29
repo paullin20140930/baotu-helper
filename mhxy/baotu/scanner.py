@@ -208,7 +208,7 @@ class BaotuScanner:
                 timer.cancel()
             self.lock.release()
 
-    def edit_last(self):
+    def edit_last(self, selection=None):
         if not self.lock.acquire(blocking=False):
             return
         self.is_editing = True
@@ -232,7 +232,7 @@ class BaotuScanner:
             print("-" * 55, flush=True)
 
             try:
-                user_in = input("请输入正确地图编号(1-19)或地图名（直接回车取消）> ").strip()
+                user_in = selection if selection is not None else input("请输入正确地图编号(1-19)或地图名（直接回车取消）> ").strip()
             except (EOFError, KeyboardInterrupt):
                 print("[修订] 已取消。", flush=True)
                 return

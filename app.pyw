@@ -1,0 +1,31 @@
+import ctypes
+import os
+from pathlib import Path
+import sys
+import traceback
+
+base = Path(__file__).resolve().parent
+os.chdir(base)
+if sys.platform == "win32":
+    ctypes.windll.user32.SetProcessDPIAware()
+    ctypes.windll.kernel32.CreateMutexW.restype = ctypes.c_void_p
+    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\MHXY-Assistant-Desktop")
+    if ctypes.windll.kernel32.GetLastError() == 183:
+        ctypes.windll.user32.MessageBoxW(None, "梦幻助手已经打开，请从任务栏切换。", "梦幻助手", 64)
+        sys.exit(0)
+if sys.stdout is None:
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+try:
+    import tkinter as tk
+    from mhxy.desktop import Assistant
+    root = tk.Tk()
+    if sys.platform == "win32":
+        root.iconbitmap(default=str(base / "windows" / "assistant.ico"))
+    root.report_callback_exception = lambda *args: tk.messagebox.showerror("操作失败", "".join(traceback.format_exception(*args)))
+    app = Assistant(root)
+    root.mainloop()
+except Exception:
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, traceback.format_exc(), "梦幻助手启动失败", 16)
+    else:
+        raise
