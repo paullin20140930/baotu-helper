@@ -1,9 +1,7 @@
 import argparse
 from pathlib import Path
 
-from ..ocr import create_engine
-from .report import report
-from .scan import scan
+from .batch import analyze, images, render
 
 
 def main():
@@ -22,39 +20,14 @@ def main():
         args.consider_gap = max(10, args.gap)
     if not args.gap <= args.consider_gap <= 100 or args.flat_gap < 0:
         parser.error("--consider-gap 应在 --gap 与 100 之间，--flat-gap 不能为负")
-    files = set()
-    for path in args.paths:
-        if not path.exists():
-            parser.error(f"路径不存在：{path}")
-        for file in path.rglob("*") if path.is_dir() else [path]:
-            if file.is_file() and file.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
-                files.add(file.resolve())
-    if not files:
-        parser.error("未找到截图")
+    try:
+        files = images(args.paths)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.output and args.output.resolve() in files:
         parser.error("不能覆盖输入截图")
-    engine = create_engine()
-    entries, warnings = [], []
-    best_buys = {}
-    for i, path in enumerate(sorted(files), 1):
-        print(f"[{i}/{len(files)}] {path.name}", flush=True)
-        try:
-            rows, issues = scan(path, engine, args.kind)
-        except (OSError, ValueError, RuntimeError) as exc:
-            rows, issues = [], [str(exc)]
-        entries.extend(rows)
-        for kind, name, price in rows:
-            if kind == "buy" and (name not in best_buys or price > best_buys[name][0]):
-                best_buys[name] = (price, path)
-        warnings.extend(f"{path}：{issue}" for issue in issues)
-    lines = list(report(entries, args.gap, args.consider_gap, args.flat_gap))
-    if best_buys:
-        lines.extend(["", "最高求购来源（同价列出一张）"])
-        for name, (price, path) in sorted(best_buys.items()):
-            lines.append(f"{name} {price} → {path}")
-    if warnings:
-        lines.extend(["", "待核对（未计入统计）", *warnings])
-    text = "\n".join(lines)
+    result = analyze(files, args.kind, lambda msg: print(msg, flush=True))
+    text = render(result, args.gap, args.consider_gap, args.flat_gap)
     print(text)
     if args.output:
         args.output.write_text(text + "\n", encoding="utf-8")

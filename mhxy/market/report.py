@@ -38,24 +38,34 @@ def advice(target, best, gap, consider_gap, flat_gap):
     return f"{action}（{direction}{money(abs(delta))}）"
 
 
-def report(entries, gap=5, consider_gap=10, flat_gap=3):
+def summaries(entries, gap=5, consider_gap=10, flat_gap=3):
     groups = defaultdict(lambda: {"sell": [], "buy": []})
     for kind, name, price in entries:
         groups[name][kind].append(price)
-    yield (f"共 {len(entries)} 条报价，{len(groups)} 种物品 | "
-           f"秒卖差价 ≤ {flat_gap}万或 ≤ {gap}% | 考虑秒卖 ≤ {consider_gap}%")
     for name, quotes in sorted(groups.items()):
         sell = sorted(map(bucket, quotes["sell"]))
         buy = quotes["buy"]
-        fields = [f"摆摊 {distribution(sell)}", f"求购 {distribution(buy, True)}"]
-        if buy:
-            fields.append(f"最高求购 {money(max(buy))}")
+        target = None
         if not sell:
             action = "缺摆摊价"
         elif len(sell) < 3:
             action = "摆摊样本不足" + ("，未见求购" if not buy else "")
         else:
             target = lower_quartile(sell)
-            fields.extend([f"中位数 {money(median(sell))}", f"建议摆摊价 {money(target)}"])
             action = advice(target, max(buy), gap, consider_gap, flat_gap) if buy else "未见求购"
-        yield " | ".join([name, action, *fields])
+        yield (name, action, distribution(sell), distribution(buy, True),
+               money(max(buy)) if buy else "", money(median(sell)) if target is not None else "",
+               money(target) if target is not None else "")
+
+
+def report(entries, gap=5, consider_gap=10, flat_gap=3):
+    rows = list(summaries(entries, gap, consider_gap, flat_gap))
+    yield (f"共 {len(entries)} 条报价，{len(rows)} 种物品 | "
+           f"秒卖差价 ≤ {flat_gap}万或 ≤ {gap}% | 考虑秒卖 ≤ {consider_gap}%")
+    for name, action, sell, buy, best, mid, target in rows:
+        fields = [name, action, f"摆摊 {sell}", f"求购 {buy}"]
+        if best:
+            fields.append(f"最高求购 {best}")
+        if target:
+            fields.extend([f"中位数 {mid}", f"建议摆摊价 {target}"])
+        yield " | ".join(fields)
