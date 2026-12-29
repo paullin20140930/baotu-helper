@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from mhxy.market.report import advice, report
 from mhxy.market.scan import parse, scan
 from mhxy.ocr import create_engine
 
@@ -14,6 +15,34 @@ def box(x, y, text, score=.99):
 
 
 class MarketTests(unittest.TestCase):
+    def test_prices_and_cutoff(self):
+        rows = [("sell", "吸血", p) for p in (830000, 850000, 855555, 868888)]
+        rows += [("buy", "吸血", 800000), ("buy", "吸血", 805000)]
+        line = list(report(rows))[1]
+        for part in ("83万×1、85万×2、86万×1", "中位数 85万", "建议摆摊价 84.5万",
+                     "求购 80万×2", "最高求购 80.5万", "建议秒卖", "多赚4万"):
+            self.assertIn(part, line)
+        self.assertIn("考虑秒卖", list(report(rows, 4))[1])
+
+    def test_decision_boundaries(self):
+        for target, best, expected in [
+            (500000, 470000, "建议秒卖"), (1000000, 950000, "建议秒卖"),
+            (1000000, 900000, "考虑秒卖"), (1000000, 899999, "建议摆摊"),
+            (1000000, 1000000, "两价持平"), (1000000, 1100000, "秒卖多赚10万"),
+        ]:
+            self.assertIn(expected, advice(target, best, 5, 10, 3))
+
+    def test_small_sample(self):
+        rows = [("sell", "必杀", 1388888)] * 2 + [("buy", "必杀", 1380000)]
+        line = list(report(rows))[1]
+        self.assertIn("样本不足", line)
+        self.assertNotIn("建议", line)
+
+    def test_no_comparison(self):
+        lines = list(report([("buy", "连击", 500000), ("sell", "必杀", 1388888)], 5))
+        self.assertIn("未见求购", lines[1])
+        self.assertIn("缺摆摊价", lines[2])
+
     def test_price_color_even_with_confident_ocr(self):
         for color, amount, valid in [
             ("green", 75000, False), ("green", 100000, True),
