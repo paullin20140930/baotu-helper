@@ -30,9 +30,29 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(event, "done")
         self.assertEqual(paths, files)
         self.assertEqual(result[2]["连击"], (840000, files[1]))
-        self.assertEqual(next(summaries(result[0]))[4:], ("84万", "85万", "85万"))
-        self.assertIn("建议秒卖", render(result))
+        self.assertEqual(next(summaries(result[0]))[4:], ("84万", "", "", 1, 2))
+        self.assertIn("样本不足", render(result))
         self.assertIn("待检查", render(result))
+
+    def test_one_quote_per_stall_per_item(self):
+        original = [("sell", "吸血", p) for p in (880000, 850000, 850000)]
+        original.append(("sell", "偷袭", 1200000))
+        scans = {
+            Path("a"): (original, []),
+            Path("b"): ([("sell", "吸血", 855555)], []),
+            Path("c"): ([("sell", "吸血", 890000)], []),
+            Path("d"): ([("buy", "吸血", 800000), ("buy", "吸血", 840000)], []),
+        }
+        entries, _, sources = combine(scans)
+        self.assertEqual(len(original), 4)
+        self.assertEqual(len(entries), 5)
+        self.assertEqual(sources["吸血"], (840000, Path("d")))
+        row = next(r for r in summaries(entries) if r[0] == "吸血")
+        self.assertEqual(row[2:], ("85万×2、89万×1", "84万×1", "84万", "85万", "85万", 3, 1))
+        self.assertIn("卖家 3 人，求购 1 人", render(combine(scans)))
+        correct(scans, Path("a"), 1, False, "sell", "吸血", "910000")
+        correct(scans, Path("a"), 2, False, "sell", "吸血", "920000")
+        self.assertIn(("sell", "吸血", 880000), combine(scans)[0])
 
     def test_empty_selection(self):
         events = Queue()

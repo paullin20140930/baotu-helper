@@ -34,8 +34,14 @@ def scan_files(files, kind, progress):
 def combine(scans):
     entries, warnings, best_buys = [], [], {}
     for path, (rows, issues) in scans.items():
-        entries.extend(rows)
+        # A screenshot represents one stall. Preserve every raw row for editing.
+        stall = {}
         for side, name, price in rows:
+            key = (side, name)
+            choose = min if side == "sell" else max
+            stall[key] = choose(price, stall.get(key, price))
+        for (side, name), price in stall.items():
+            entries.append((side, name, price))
             if side == "buy" and (name not in best_buys or price > best_buys[name][0]):
                 best_buys[name] = (price, path)
         warnings.extend((path, issue) for issue in issues)

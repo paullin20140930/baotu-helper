@@ -80,7 +80,7 @@ class Market:
         ttk.Label(controls, textvariable=self.rule_label).pack(side="left")
         self.tabs = ttk.Notebook(root)
         self.tabs.pack(fill="both", expand=True, padx=18)
-        self.table = self.grid("比价结果", [("物品", 108), ("卖出建议", 245), ("建议摆摊价", 106),
+        self.table = self.grid("比价结果", [("物品", 108), ("卖家数", 70), ("求购人数", 86), ("卖出建议", 245), ("建议摆摊价", 106),
                                         ("最高求购", 104), ("摆摊分布", 203), ("求购分布", 135), ("中位数", 90)])
         self.review = self.grid("待核对", [("截图", 240), ("未计入统计的原因", 540)])
         self.details = self.grid("报价明细", [("物品", 160), ("类型", 100), ("原始单价", 140), ("截图", 360)])
@@ -94,7 +94,7 @@ class Market:
         self.edit.pack(side="right")
         self.remove = ttk.Button(bottom, text="移除此图", command=self.remove_image)
         self.remove.pack(side="right", padx=6)
-        ttk.Label(bottom, text="扫描会追加并跳过重复图片。双击查看原图，在待核对或报价明细中修正。").pack(side="left")
+        ttk.Label(bottom, text="一张图算一个摊主。同种物品取最低售价、最高求购价。双击查看原图。").pack(side="left")
 
         self.directory_path, self.box, self.program = watch.load_settings()
         self.watcher = self.key_timer = self.watch_timer = None
@@ -355,7 +355,7 @@ class Market:
                 self.review.insert("", "end", iid=str(len(self.pending)), values=(path.name, issue))
                 self.pending.append((path, index))
         self.tabs.tab(1, text=f"待核对（{len(warnings)}）")
-        self.status.set(f"{len(self.scans)} 张截图    {len(entries)} 条报价    {len(self.rows)} 种物品")
+        self.status.set(f"{len(self.scans)} 张截图    {len(entries)} 条摊位报价    {len(self.rows)} 种物品")
         self.refresh()
 
     def reset(self):
@@ -462,7 +462,7 @@ class Market:
                                         values=(name, "出售" if kind == "sell" else "求购", price, path.name))
                     self.visible.append((path, index))
         self.table.delete(*self.table.get_children())
-        for i, (name, action, sell, buy, best, mid, target) in enumerate(self.rows):
+        for i, (name, action, sell, buy, best, mid, target, sellers, buyers) in enumerate(self.rows):
             if self.search.get().strip() not in name:
                 continue
             tag = "stripe" if i % 2 else ""
@@ -471,7 +471,7 @@ class Market:
             elif action.startswith("建议摆摊"):
                 tag = "sell"
             self.table.insert("", "end", iid=name, tags=(tag,),
-                              values=(name, action, target or "—", best or "—", sell, buy, mid or "—"))
+                              values=(name, sellers, buyers, action, target or "—", best or "—", sell, buy, mid or "—"))
 
     def open_source(self, event):
         key = event.widget.identify_row(event.y)

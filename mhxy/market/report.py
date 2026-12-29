@@ -55,15 +55,15 @@ def summaries(entries, gap=5, consider_gap=10, flat_gap=3):
             action = advice(target, max(buy), gap, consider_gap, flat_gap) if buy else "未见求购"
         yield (name, action, distribution(sell), distribution(buy, True),
                money(max(buy)) if buy else "", money(median(sell)) if target is not None else "",
-               money(target) if target is not None else "")
+               money(target) if target is not None else "", len(sell), len(buy))
 
 
 def report(entries, gap=5, consider_gap=10, flat_gap=3):
     rows = list(summaries(entries, gap, consider_gap, flat_gap))
-    yield (f"共 {len(entries)} 条报价，{len(rows)} 种物品 | "
+    yield (f"共 {len(entries)} 条摊位报价，{len(rows)} 种物品 | "
            f"秒卖差价 ≤ {flat_gap}万或 ≤ {gap}% | 考虑秒卖 ≤ {consider_gap}%")
-    for name, action, sell, buy, best, mid, target in rows:
-        fields = [name, action, f"摆摊 {sell}", f"求购 {buy}"]
+    for name, action, sell, buy, best, mid, target, sellers, buyers in rows:
+        fields = [name, action, f"卖家 {sellers} 人，求购 {buyers} 人", f"摆摊 {sell}", f"求购 {buy}"]
         if best:
             fields.append(f"最高求购 {best}")
         if target:
