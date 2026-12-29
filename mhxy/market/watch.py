@@ -1,4 +1,4 @@
-"""Folder monitoring and fixed-region capture for the active market page."""
+"""Folder monitoring and interactive capture for the active market page."""
 import ctypes
 from datetime import datetime
 import json
@@ -41,6 +41,16 @@ def save_capture(folder, box):
     if not valid_box(box):
         raise ValueError("请先框选摊位区域")
     image = ImageGrab.grab(bbox=box, all_screens=True)
+    return save_image(folder, image)
+
+
+def selection(x, y, end_x, end_y, size):
+    box = (max(0, min(x, end_x)), max(0, min(y, end_y)),
+           min(size[0], max(x, end_x)), min(size[1], max(y, end_y)))
+    return box if valid_box(box) else None
+
+
+def save_image(folder, image):
     path = folder / (datetime.now().strftime("market_%Y%m%d_%H%M%S_%f_") + uuid4().hex[:8] + ".png")
     temp = path.with_suffix(".part")
     try:
@@ -125,4 +135,4 @@ def can_capture(program, box):
         return False
     if any(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000 for k in (16, 17, 18, 91, 92)):
         return False
-    return window_program() == program and window_program(box) == program
+    return window_program() == program and (box is None or window_program(box) == program)

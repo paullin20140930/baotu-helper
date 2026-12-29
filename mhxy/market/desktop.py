@@ -8,6 +8,8 @@ from threading import Thread
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from PIL import ImageGrab, ImageTk
+
 from .batch import combine, render
 from . import watch
 from .session import additions, correct, thresholds
@@ -49,7 +51,7 @@ class Market:
         controls = ttk.Frame(root)
         controls.pack(fill="x", padx=16, pady=14)
         self.folder = ttk.Button(controls, text="选择目录", command=self.directory)
-        self.region = ttk.Button(controls, text="框选摊位", command=self.select_region)
+        self.region = ttk.Button(controls, text="重新绑定游戏", command=self.unbind_game)
         self.monitor = ttk.Button(controls, text="开始监控", style="Primary.TButton", command=self.toggle_watch)
         self.manual = ttk.Button(controls, text="手动扫描", command=self.manual_scan)
         self.kind = ttk.Combobox(controls, values=("自动识别", "全部出售", "全部求购"),
@@ -129,13 +131,12 @@ class Market:
         self.monitor.configure(text="暂停监控" if self.watcher else "开始监控")
         self.folder.configure(text="更改目录" if self.directory_path else "选择目录")
         if not self.directory_path:
-            self.info.set("第一步：选择保存目录，再框选摊位区域。")
+            self.info.set("第一步：选择保存目录，再切回游戏按 S 框选。")
             return
         mode = "监控中" if self.watcher else "已暂停"
-        area = "未框选区域"
-        if self.box:
-            x, y, right, bottom = self.box
-            area = f"S 截图 · {right-x}×{bottom-y}" if self.watcher else "S 已停用"
+        area = "按 S 拖动截图" if self.watcher else "S 已停用"
+        if self.program:
+            area += " · " + Path(self.program).name
         self.info.set(f"{mode}   |   {area}   |   {self.directory_path}")
 
     def enter(self):
@@ -201,87 +202,105 @@ class Market:
         if self.directory_path:
             self.start([self.directory_path])
 
-    def select_region(self):
-        if not self.directory_path:
-            self.directory()
-        if not self.directory_path:
-            return
-        if sys.platform != "win32":
-            messagebox.showinfo("框选摊位", "屏幕截图功能需要 Windows。")
-            return
-        self.stop_watch()
-        window = self.root.winfo_toplevel()
-        window.withdraw()
+    def unbind_game(self):
+        self.program = self.box = None
+        if self.directory_path:
+            self.remember()
+        self.describe()
+        self.status.set("切回游戏按 S，首次完成框选后绑定该程序。")
+
+    def select_region(self, program):
+        """Freeze before drawing the overlay. Only the selected pixels go to disk."""
+        user = ctypes.windll.user32
+        left, top = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
+        frame = ImageGrab.grab(all_screens=True)
+        overlay = tk.Toplevel(self.root)
         try:
-            user = ctypes.windll.user32
-            left, top, width, height = (user.GetSystemMetrics(i) for i in (76, 77, 78, 79))
-            overlay = tk.Toplevel(window)
             overlay.overrideredirect(True)
-            overlay.geometry(f"{width}x{height}+{left}+{top}")
-            overlay.attributes("-topmost", True, "-alpha", .35)
-            canvas = tk.Canvas(overlay, bg="black", cursor="crosshair", highlightthickness=0)
+            overlay.geometry(f"{frame.width}x{frame.height}+{left}+{top}")
+            overlay.attributes("-topmost", True)
+            canvas = tk.Canvas(overlay, cursor="crosshair", highlightthickness=0)
             canvas.pack(fill="both", expand=True)
-            canvas.create_text(25-left, 25-top, anchor="nw", fill="white", font=("Microsoft YaHei UI", 17),
-                               text="拖动框选摊位，包含标题和所有单价。右键取消。")
-            start = []
-            rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=5)
+            photo = ImageTk.PhotoImage(frame, master=overlay)
+            canvas.create_image(0, 0, anchor="nw", image=photo)
+            hint = canvas.create_text(25-left, 25-top, anchor="nw", fill="white",
+                                      font=("Microsoft YaHei UI", 16, "bold"),
+                                      text="拖动框选摊位，松开保存。右键或 Esc 取消。")
+            start, selected = [], []
+            rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=3)
+
             def press(event):
-                start[:] = [event.x_root, event.y_root]
+                start[:] = [event.x, event.y]
+                canvas.itemconfigure(hint, state="hidden")
+                canvas.itemconfigure(rect, outline="#00ffbf")
+
             def drag(event):
                 if start:
-                    canvas.coords(rect, start[0]-left, start[1]-top, event.x, event.y)
+                    canvas.coords(rect, *start, event.x, event.y)
+
             def finish(event):
                 if not start:
                     return
                 x, y = start
-                box = (min(x, event.x_root), min(y, event.y_root),
-                       max(x, event.x_root), max(y, event.y_root))
-                if watch.valid_box(box):
-                    overlay.withdraw()
-                    overlay.update_idletasks()
-                    program = watch.window_program(box)
-                    if program:
-                        self.box, self.program = box, program
-                        self.paused = False
-                        self.status.set(f"已框选 {Path(program).name}，切回游戏按 S 截图。")
-                    else:
-                        self.status.set("未能获取游戏窗口，请检查权限后重新框选。")
+                box = watch.selection(x, y, event.x, event.y, frame.size)
+                if box:
+                    selected.append(box)
                     overlay.destroy()
                 else:
                     canvas.itemconfigure(rect, outline="red")
+                    canvas.itemconfigure(hint, state="normal", text="选区太小，请重新拖动或右键取消。")
+
             canvas.bind("<ButtonPress-1>", press)
             canvas.bind("<B1-Motion>", drag)
             canvas.bind("<ButtonRelease-1>", finish)
             overlay.bind("<Button-3>", lambda _: overlay.destroy())
             overlay.bind("<Escape>", lambda _: overlay.destroy())
+            overlay.grab_set()
             overlay.focus_force()
             overlay.wait_window()
         finally:
-            window.deiconify()
+            if overlay.winfo_exists():
+                overlay.destroy()
+        if not selected or not self.active or not self.watcher:
+            return
+        box = selected[0]
+        screen_box = (left+box[0], top+box[1], left+box[2], top+box[3])
+        if watch.window_program(screen_box) != program:
+            self.status.set("请在按 S 时所在的游戏窗口内框选。")
+            return
+        if self.program != program:
+            self.program, self.box = program, None
             self.remember()
-            if not self.paused:
-                self.begin_watch()
+            self.describe()
+        folder, image = self.directory_path, frame.crop(box)
+
+        def capture():
+            try:
+                self.capture_events.put((True, watch.save_image(folder, image)))
+            except Exception as exc:
+                self.capture_events.put((False, str(exc)))
+        Thread(target=capture, daemon=True).start()
 
     def check_key(self):
         self.key_timer = None
         if not self.active or not self.watcher:
             return
         down = watch.s_down()
-        if down and not self.last_key and self.box and watch.can_capture(self.program, self.box):
-            folder, box = self.directory_path, self.box
-            def capture():
+        if down and not self.last_key and not self.root.grab_current():
+            program = watch.window_program()
+            if program and watch.can_capture(program, None) and self.program in (None, program):
                 try:
-                    self.capture_events.put((True, watch.save_capture(folder, box)))
-                except Exception as exc:
-                    self.capture_events.put((False, str(exc)))
-            Thread(target=capture, daemon=True).start()
+                    self.select_region(program)
+                except (OSError, tk.TclError, RuntimeError) as exc:
+                    self.status.set(f"截图失败：{exc}")
         self.last_key = down
         while not self.capture_events.empty():
             ok, value = self.capture_events.get_nowait()
             self.status.set(f"已保存 {value.name}" if ok else f"截图失败：{value}")
             if ok:
                 self.root.bell()
-        self.key_timer = self.root.after(20, self.check_key)
+        if self.active and self.watcher:
+            self.key_timer = self.root.after(20, self.check_key)
 
     def check_folder(self):
         self.watch_timer = None
@@ -367,11 +386,14 @@ class Market:
             self.export.configure(state="disabled")
             self.tabs.select(0)
 
-    def dialog(self, title, labels, values, apply, quote=False):
+    def dialog(self, title, labels, values, apply, quote=False, preview=None):
         win = tk.Toplevel(self.root)
         win.title(title)
         win.transient(self.root.winfo_toplevel())
         win.resizable(False, False)
+        if preview is not None:
+            win.preview = ImageTk.PhotoImage(preview.resize((398, 133)), master=win)
+            ttk.Label(win, image=win.preview).grid(row=0, column=2, rowspan=3, padx=12)
         inputs = []
         for i, (label, value) in enumerate(zip(labels, values)):
             ttk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=14, pady=9)
@@ -441,7 +463,8 @@ class Market:
         if pending and not self.scans[path][1][index].startswith("第"):
             messagebox.showinfo("整图未识别", "请移除此图，检查截图范围或指定摊位类型后重新添加。")
             return
-        values = ("", "", "")
+        issue = self.scans[path][1][index] if pending else None
+        values = getattr(issue, "fields", ("", "", ""))
         if not pending:
             kind, name, price = self.scans[path][0][index]
             values = ("出售" if kind == "sell" else "求购", name, price)
@@ -450,7 +473,7 @@ class Market:
             kind = {"出售": "sell", "求购": "buy"}.get(fields[0])
             correct(self.scans, path, index, pending, kind, fields[1], fields[2])
         self.dialog("人工核对 · " + path.name, ("摊位类型", "物品名称", "完整单价（非万）"),
-                    values, apply, quote=True)
+                    values, apply, quote=True, preview=getattr(issue, "preview", None))
 
     def refresh(self, *_):
         self.details.delete(*self.details.get_children())
