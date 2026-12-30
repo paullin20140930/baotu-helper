@@ -63,3 +63,38 @@ class TypingTests(unittest.TestCase):
             return 1
         user.GetGUIThreadInfo.side_effect = caret
         self.assertTrue(scan_key.TypingGuard().market_blocked(True))
+
+    @patch.object(scan_key, "text_focus", return_value=True)
+    def test_f1_to_f8_allow_the_next_treasure_command(self, focus):
+        keyboard = SimpleNamespace(Key=SimpleNamespace(esc=object(), enter=object(), backspace=object()))
+        letter = SimpleNamespace(char="a")
+        for vk in range(112, 124):
+            guard = scan_key.TypingGuard()
+            guard.press(letter, keyboard, None)
+            function = SimpleNamespace(value=SimpleNamespace(vk=vk))
+            guard.press(function, keyboard, None)
+            self.assertEqual(guard.press(SimpleNamespace(char="S"), keyboard, "scan"), vk >= 120)
+            self.assertTrue(guard.press(SimpleNamespace(char="e"), keyboard, "edit"))
+            guard.press(function, keyboard, None)
+            guard.press(letter, keyboard, None)
+            self.assertTrue(guard.press(SimpleNamespace(char="S"), keyboard, "scan"))
+
+    @patch.object(scan_key.sys, "platform", "win32")
+    @patch.object(scan_key.ctypes, "windll", create=True)
+    def test_market_function_keys_do_not_rearm_while_held(self, dll):
+        user = dll.user32
+        user.GetKeyState.return_value = 1
+        user.GetGUIThreadInfo.return_value = 0
+        keys = set()
+        user.GetAsyncKeyState.side_effect = lambda vk: 0x8000 if vk in keys else 0
+        for vk in range(112, 124):
+            guard = scan_key.TypingGuard()
+            guard.blocked(False)
+            keys.add(vk)
+            guard.market_blocked(False)
+            self.assertEqual(guard.market_blocked(True), vk >= 120)
+            keys.add(65)
+            guard.market_blocked(False)
+            keys.remove(65)
+            self.assertTrue(guard.market_blocked(True))
+            keys.clear()

@@ -27,18 +27,31 @@ try WinSetTransparent(235, StatusGui.Hwnd)
 
 ; 只记录最近输入时间，透传原键，不保存文字。
 TypingUntil := 0
+AfterFunction := false
+loop 8
+    Hotkey("~*$F" A_Index, FunctionPressed)
+
+FunctionPressed(*) {
+    global TypingUntil, AfterFunction
+    TypingUntil := 0
+    AfterFunction := true
+}
+
 for bounds in [[8,8], [13,13], [32,32], [48,48], [53,57], [65,90], [96,105], [186,192], [219,222], [229,229]] {
     loop bounds[2] - bounds[1] + 1
         Hotkey("~*$vk" Format("{:02X}", bounds[1] + A_Index - 1), MarkTyping)
 }
 
 MarkTyping(*) {
-    global TypingUntil
+    global TypingUntil, AfterFunction
+    AfterFunction := false
     TypingUntil := A_TickCount + 1000
 }
 
 TypingActive() {
-    global TypingUntil
+    global TypingUntil, AfterFunction
+    if AfterFunction && RegExMatch(A_PriorKey, "^F[1-8]$")
+        return false
     if A_TickCount < TypingUntil
         return true
     info := Buffer(24 + 6 * A_PtrSize, 0)
@@ -57,6 +70,12 @@ if A_Args.Length && A_Args[1] = "--self-test" {
     MarkTyping()
     if !TypingActive()
         ExitApp(4)
+    FunctionPressed()
+    if TypingUntil || !AfterFunction
+        ExitApp(5)
+    MarkTyping()
+    if AfterFunction || !TypingActive()
+        ExitApp(6)
     ToggleHotkeys()
     if !A_IsSuspended || !InStr(StatusLabel.Text, "已关闭")
         ExitApp(2)
