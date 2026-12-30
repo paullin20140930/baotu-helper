@@ -12,6 +12,7 @@ from datetime import datetime
 
 from PIL import Image, ImageEnhance
 
+from ..scan_key import is_scan_key
 from ..capture import capture_region, enable_dpi_awareness
 from ..ocr import create_engine
 from . import config
@@ -179,7 +180,7 @@ class BaotuScanner:
                     debug_hint = f"\n  [已保存失败截图] 原图: {raw_path}\n                   绿字: {green_path}"
                 print(
                     f"[未识别 - 位置未动，仍在 {cur_pos}] 原始: {all_texts} "
-                    f"-> 请微调鼠标重按 s，或按 [空格] 跳过{debug_hint}",
+                    f"-> 请微调鼠标在大写锁定时重按 S，或按 [空格] 跳过{debug_hint}",
                     flush=True,
                 )
                 return
@@ -429,7 +430,7 @@ class BaotuScanner:
         except AttributeError:
             return
 
-        if ch == "s":
+        if is_scan_key(key):
             self.scan_once()
         elif ch == "e":
             threading.Thread(target=self.edit_last, daemon=True).start()
@@ -446,7 +447,7 @@ class BaotuScanner:
         print("\n" + "=" * 55)
         print("梦幻西游挖宝图分图辅助已启动！(慢速提示 2s + 人工修订 + 临时TXT + OCR/模板双引擎)")
         print(f"包裹规格: {config.BAG_ROWS} 行 x {config.BAG_COLS} 列 | 起始位置 (row, col, batch): (1, 1, 1)")
-        print("操作键: [s]扫描  [空格]跳过  [e]修订上条  [u]撤销  [n]下个包裹  [p]查看统计  [q/ESC]结束")
+        print("操作键: [开启 Caps Lock 后单按 S]扫描  [空格]跳过  [e]修订上条  [u]撤销  [n]下个包裹  [p]查看统计  [q/ESC]结束")
         print("=" * 55 + "\n", flush=True)
 
         try:

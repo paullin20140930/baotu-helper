@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from PIL import ImageGrab
 
+from ..scan_key import caps_only
+
 SETTINGS = Path(os.environ.get("APPDATA") or Path.home()) / "MHXY" / "market.json"
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
@@ -133,6 +135,6 @@ def window_program(box=None):
 def can_capture(program, box):
     if not program or sys.platform != "win32":
         return False
-    if any(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000 for k in (16, 17, 18, 91, 92)):
+    if not caps_only():
         return False
     return window_program() == program and (box is None or window_program(box) == program)

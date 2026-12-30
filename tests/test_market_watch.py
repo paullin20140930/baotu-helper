@@ -80,6 +80,7 @@ class MarketWatchTests(unittest.TestCase):
     @patch("mhxy.market.watch.window_program", side_effect=["browser", "game", "other", "game", "game"])
     def test_only_selected_app(self, program):
         with patch.object(watch.sys, "platform", "win32"), patch.object(watch.ctypes, "windll", create=True) as dll:
+            dll.user32.GetKeyState.return_value = 1
             dll.user32.GetAsyncKeyState.return_value = 0
             self.assertFalse(watch.can_capture("game", self.box))
             self.assertFalse(watch.can_capture("game", self.box))

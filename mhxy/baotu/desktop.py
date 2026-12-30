@@ -4,6 +4,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from ..scan_key import is_scan_key
 from ..desktop import BG, INK, JADE, MUTED, button, label
 from .locations import GOLDEN_LOCATIONS
 from .scanner import BaotuScanner
@@ -20,7 +21,9 @@ def command_for(key, keyboard, hotkeys_running=False):
         return "skip"
     if key == keyboard.Key.esc:
         return None if hotkeys_running else "finish"
-    return {"s": "scan", "u": "undo", "e": "edit", "n": "next",
+    if is_scan_key(key):
+        return "scan"
+    return {"u": "undo", "e": "edit", "n": "next",
             "p": "summary", "q": "finish"}.get((getattr(key, "char", None) or "").lower())
 
 
@@ -41,9 +44,9 @@ class Treasure:
         self.start_button.pack(side="right")
         self.finish_button = button(top, "结束并生成清单", self.finish, MUTED)
         self.finish_button.pack(side="right", padx=10)
-        self.status = label(frame, "点击开始后，切回游戏，将鼠标悬停在宝图上并按 S。", 11, JADE)
+        self.status = label(frame, "点击开始后，切回游戏，将鼠标悬停在宝图上，开启 Caps Lock 后单按 S。", 11, JADE)
         self.status.pack(anchor="w", padx=20)
-        label(frame, "S 扫描    空格 跳过    U 撤销    E 修订    N 换包    P 查看分组    Q 结束（快捷键运行时 Esc 仅切换快捷键）",
+        label(frame, "大写锁定时单按 S 扫描    空格 跳过    U 撤销    E 修订    N 换包    P 查看分组    Q 结束（快捷键运行时 Esc 仅切换快捷键）",
               10, MUTED).pack(anchor="w", padx=20, pady=10)
         controls = tk.Frame(frame, bg=BG)
         controls.pack(side="bottom", fill="x", padx=20, pady=12)
@@ -91,7 +94,11 @@ class Treasure:
                     self.events.put(("key", generation, cmd))
 
         def release(key):
-            held.discard(command_for(key, keyboard, self.hotkeys_running()))
+            # Caps Lock may have changed since the key went down.
+            if getattr(key, "vk", None) == ord("S") or getattr(key, "char", None) in ("s", "S"):
+                held.discard("scan")
+            else:
+                held.discard(command_for(key, keyboard, self.hotkeys_running()))
 
         self.listener = keyboard.Listener(on_press=press, on_release=release,
                                           win32_event_filter=physical_key)

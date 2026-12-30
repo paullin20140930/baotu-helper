@@ -47,7 +47,7 @@ class Market:
         top.pack(fill="x")
         tk.Label(top, text="摆摊助手", font=(font[0], 17, "bold"),
                  bg="#143447", fg="white").pack(side="left")
-        self.status = tk.StringVar(value="切回游戏按 S 截图，自动识别出售和求购摊位")
+        self.status = tk.StringVar(value="切回游戏，开启 Caps Lock 后单按 S 截图，自动识别出售和求购摊位")
         tk.Label(top, textvariable=self.status, font=font, bg="#143447",
                  fg="#c9e7eb", anchor="w").pack(side="left", padx=22, fill="x", expand=True)
         controls = ttk.Frame(root)
@@ -133,10 +133,10 @@ class Market:
         self.monitor.configure(text=("暂停监控" if self.watcher else "开始监控") + (" · Esc 1秒" if self.embedded else ""))
         self.folder.configure(text="更改目录" if self.directory_path else "选择目录")
         if not self.directory_path:
-            self.info.set("第一步：选择保存目录，再切回游戏按 S 框选。")
+            self.info.set("第一步：选择保存目录，再切回游戏，开启 Caps Lock 后单按 S 框选。")
             return
         mode = "监控中" if self.watcher else "已暂停"
-        area = "按 S 拖动截图" if self.watcher else "S 已停用"
+        area = "大写锁定时单按 S 截图" if self.watcher else "S 已停用"
         if self.program:
             area += " · " + Path(self.program).name
         self.info.set(f"{mode}   |   {area}   |   {self.directory_path}")
@@ -209,7 +209,7 @@ class Market:
         if self.directory_path:
             self.remember()
         self.describe()
-        self.status.set("切回游戏按 S，首次完成框选后绑定该程序。")
+        self.status.set("切回游戏，开启 Caps Lock 后单按 S，首次完成框选后绑定该程序。")
 
     def select_region(self, program):
         """Freeze before drawing the overlay. Only the selected pixels go to disk."""

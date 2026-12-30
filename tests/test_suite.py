@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from mhxy.baotu.desktop import Treasure, command_for, physical_key
 from mhxy.desktop import Assistant, Hotkeys
@@ -11,7 +11,8 @@ class SuiteTests(unittest.TestCase):
         keyboard = SimpleNamespace(Key=SimpleNamespace(esc=object(), space=object()))
         self.assertEqual(command_for(keyboard.Key.esc, keyboard), "finish")
         self.assertEqual(command_for(keyboard.Key.space, keyboard), "skip")
-        self.assertEqual(command_for(SimpleNamespace(char="S"), keyboard), "scan")
+        with patch("mhxy.baotu.desktop.is_scan_key", return_value=True):
+            self.assertEqual(command_for(SimpleNamespace(char="S"), keyboard), "scan")
         self.assertIsNone(command_for(SimpleNamespace(char="1"), keyboard))
 
     def test_return_home_stops_hook_and_invalidates_queued_keys(self):
