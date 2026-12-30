@@ -235,7 +235,8 @@ JoinTeam() {
         Loop 4 {
             if ShouldStop()
                 return
-
+            Send("!y")
+            Sleep(300)
             Send("!t")
 
             while !GetKeyState("LButton", "P") {
