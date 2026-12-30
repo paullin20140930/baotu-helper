@@ -28,6 +28,7 @@ def build():
             put(p.relative_to(ROOT).as_posix(), p.read_bytes())
         put("mhxy/notice.npz", (ROOT / "mhxy/notice.npz").read_bytes())
         put("mhxy/alert.wav", (ROOT / "mhxy/alert.wav").read_bytes())
+        put("mhxy/stars.npz", (ROOT / "mhxy/stars.npz").read_bytes())
         put("mhxy/disha.npz", (ROOT / "mhxy/disha.npz").read_bytes())
         put("mhxy/tiangang.npz", (ROOT / "mhxy/tiangang.npz").read_bytes())
         put("mhxy/yacha_shapes.npz", (ROOT / "mhxy/yacha_shapes.npz").read_bytes())

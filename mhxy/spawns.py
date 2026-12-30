@@ -16,7 +16,7 @@ MAPS = set(GOLDEN_LOCATIONS) | set("""
 盘丝岭 阴曹地府 地府 女娲神迹 小西天 小雷音寺 碗子山 波月洞 比丘国 柳林坡
 蟠桃园 东海岩洞 海底迷宫 墨家禁地 无名鬼蜮 无底洞 凌波城 丝绸之路 神木林
 """.split())
-ALIASES = dict(SPELLINGS, 建业城="建邺城", 傲来囯="傲来国", 女娲神蹟="女娲神迹")
+ALIASES = dict(SPELLINGS, 建业城="建邺城", 傲来囯="傲来国", 女娲神蹟="女娲神迹", 女蜗神迹="女娲神迹")
 for cave in ("龙窟", "凤巢", "地狱迷宫"):
     for i, digit in enumerate("一二三四五六七", 1):
         name = cave + digit + "层"
@@ -25,7 +25,7 @@ for cave in ("龙窟", "凤巢", "地狱迷宫"):
 LOCATION = re.compile("|".join(sorted(MAPS | set(ALIASES), key=len, reverse=True)))
 STAR_START = re.compile(r"传说中的(?:二十八|28)星|(?:二十八|28)星宿.{0,12}(?:凡间|下凡|降临|有缘人)")
 KING_START = re.compile(r"妖王(?:气得|气的|正在|出世|降临|出现|脑袋|的元神)|三界妖王|放出(?:了)?妖王")
-STOP = re.compile(r"系统|迎接他|各路英雄|天地为之|寻[衅畔]闹事|[！!。]")
+STOP = re.compile(r"系统|迎接他|各路英雄|天地为之|寻[衅畔鲜]闹事|[！!。]")
 
 
 def parse_notice(text):
@@ -47,7 +47,7 @@ def parse_notice(text):
 
 
 def enabled_at(kinds, when):
-    return {kind for kind in kinds if kind == KING or when.minute < 2}
+    return {kind for kind in kinds if kind == KING or when.minute == 0}
 
 
 def messages(rgb):

@@ -1,0 +1,41 @@
+from datetime import datetime
+from pathlib import Path
+import unittest
+import numpy as np
+from PIL import Image
+from mhxy.spawns import Reader, STAR, KING
+from mhxy.stars import identify, NAMES
+from mhxy.tiandi import Tiandi
+
+ROOT = Path(__file__).parent / "fixtures" / "stars"
+
+
+class StarTests(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(len(set(NAMES)), 28)
+        self.assertEqual(identify("指火猴"), "觜火猴")
+        self.assertIsNone(identify("天兵"))
+
+    def test_real_images(self):
+        detector = Tiandi(False, False, True)
+        game = np.array(Image.open(ROOT / "monkey.jpg"))
+        self.assertEqual(len(detector.detect(game)), 1)
+        self.assertEqual(detector.names, ["觜火猴"])
+        notice = np.array(Image.open(ROOT / "notice.jpg"))
+        self.assertFalse(detector.detect(notice))
+        reader = Reader(detector.stars.engine)
+        when = datetime(2026, 1, 1, 12)
+        chat = notice[:, :679]
+        reader.update(chat[:410], {STAR, KING}, when, 0)
+        self.assertEqual(reader.update(chat, {STAR, KING}, when, 1),
+                         [(STAR, ("麒麟山", "月宫", "朱紫国", "宝象国", "方寸山", "长寿郊外", "长寿村"))])
+
+    def test_king_among_ordinary_demon_notices(self):
+        from mhxy.ocr import create_engine
+        chat = np.array(Image.open(ROOT / "king.jpg"))[:, :681]
+        reader = Reader(create_engine())
+        when = datetime(2026, 1, 1, 12, 37)
+        kinds = {STAR, KING}
+        reader.update(chat[:140], kinds, when, 0)
+        self.assertEqual(reader.update(chat, kinds, when, 1), [(KING, ("女娲神迹",))])
+        self.assertEqual(reader.update(chat, kinds, when, 2), [])

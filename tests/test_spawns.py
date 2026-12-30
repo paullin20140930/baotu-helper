@@ -23,7 +23,7 @@ class SpawnTests(unittest.TestCase):
     def test_time(self):
         for minute in (0, 1, 2, 59):
             self.assertEqual(enabled_at({STAR, KING}, datetime(2026, 1, 1, 13, minute)),
-                             {STAR, KING} if minute < 2 else {KING})
+                             {STAR, KING} if minute == 0 else {KING})
 
     def test_scroll(self):
         engine = Mock(side_effect=[([("妖王气得正在", .99)], None), ([("小西天寻衅闹事", .98)], None)])

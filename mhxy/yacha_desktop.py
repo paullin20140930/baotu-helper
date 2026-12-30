@@ -130,7 +130,8 @@ class Yacha:
             filters.pack(fill="x", padx=22, pady=(0, 10))
             self.sky = tk.BooleanVar(value=True)
             self.earth = tk.BooleanVar(value=True)
-            for title, var in [("天罡星", self.sky), ("地煞星", self.earth)]:
+            self.stars = tk.BooleanVar(value=False)
+            for title, var in [("天罡星", self.sky), ("地煞星", self.earth), ("二十八星宿", self.stars)]:
                 option = tk.Checkbutton(filters, text=title, variable=var, bg=BG)
                 option.pack(side="left", padx=3)
                 self.options.append(option)
@@ -193,9 +194,9 @@ class Yacha:
     def begin(self, path):
         self.filters = ()
         if self.mode == "天地":
-            self.filters = (self.sky.get(), self.earth.get())
+            self.filters = (self.sky.get(), self.earth.get(), self.stars.get())
             if not any(self.filters):
-                self.status.configure(text="请至少勾选天罡星或地煞星。")
+                self.status.configure(text="请至少勾选一种星。")
                 return
             for option in self.options:
                 option.configure(state="disabled")

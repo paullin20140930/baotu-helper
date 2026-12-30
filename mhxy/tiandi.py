@@ -12,7 +12,9 @@ from .yacha import shadow_edges
 
 
 class Tiandi:
-    def __init__(self, sky=True, earth=True):
+    def __init__(self, sky=True, earth=True, stars=False):
+        from .stars import Stars
+        self.stars = Stars() if stars else None
         self.sky = sky
         self.earth = earth
         self.tian = Tiangang()
@@ -59,6 +61,10 @@ class Tiandi:
     def detect(self, rgb, limit=None):
         hits = self.tian.detect(rgb) if self.sky else []
         self.names = list(self.tian.names) if self.sky else []
+        if self.stars:
+            for box, name in self.stars.detect(rgb):
+                hits.append(box)
+                self.names.append(name)
         if not self.earth:
             return hits
         edges = shadow_edges(rgb)
