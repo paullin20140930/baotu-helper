@@ -21,6 +21,7 @@ class TiangangTests(unittest.TestCase):
         for key, ref in refs.items():
             np.testing.assert_array_equal(ref, detector.glyphs[key])
         for file, name, x, y in [
+            ("tianying_tree.jpg", "天英星", 244, 262),
             ("tianying.jpg", "天英星", 429, 672),
             ("tianxiong.jpg", "天雄星", 215, 218),
             ("tianxiong_occluded.jpg", "天雄星", 266, 541),
@@ -45,3 +46,23 @@ class TiangangTests(unittest.TestCase):
         detector = Tiangang()
         for path in [*ROOT.glob("{0B54*jpg"), *(ROOT.parent / "yacha").glob("*.jpg")]:
             self.assertFalse(detector.detect(load(path)))
+
+    def test_separator_confirms_weak_tian_without_known_middle(self):
+        detector = Tiangang()
+        frame = load("tianying_tree.jpg")
+        frame[262:276, 257:270] = 100
+        self.assertEqual(detector.detect(frame), [(244, 262, 39, 14)])
+        self.assertIn("待确认", detector.names[0])
+        # A dot alone cannot trigger an alert, nor can the weak name alone.
+        missing = frame.copy()
+        missing[262:276, 244:283] = 100
+        self.assertFalse(detector.detect(missing))
+        frame[262:276, 283:295] = 100
+        self.assertFalse(detector.detect(frame))
+
+    def test_visible_and_obscured_separators_together(self):
+        frame = np.vstack([load(name)[y-10:y+30, x-10:x+100]
+                           for name, x, y in [("tianying_tree.jpg", 244, 262),
+                                              ("tianxiong.jpg", 215, 218)]])
+        detector = Tiangang()
+        self.assertEqual(detector.detect(frame), [(10, 10, 39, 14), (10, 50, 39, 14)])
