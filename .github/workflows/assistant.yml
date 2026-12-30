@@ -69,4 +69,4 @@ jobs:
         run: |
           gh release create "$TAG" MHXY-Win7-x64.zip --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "梦幻助手 $TAG" \
-            --notes '打图、摆摊和快捷键三合一。请下载 MHXY-Win7-x64.zip，完整解压后双击「梦幻助手.exe」。面向 Windows 7 SP1 x64，自动测试使用 GitHub 托管的 Windows 环境，未验证 Win7 游戏联动。'
+            --notes '新增天地监控，支持天罡与地煞独立开关、红框和响铃。默认筛选 4–7 星地煞，勾选全部 1–7 星时也提醒星级待确认的地煞。天罡可细分天英星、天雄星，地煞仅六星有实图验证。请下载 MHXY-Win7-x64.zip，完整解压后双击「梦幻助手.exe」。面向 Windows 7 SP1 x64，自动测试使用 GitHub 托管的 Windows 环境，未验证 Win7 游戏联动。'
