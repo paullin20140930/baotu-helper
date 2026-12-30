@@ -145,6 +145,22 @@ def confirm_start(base, work):
                 return
     Thread(target=cleanup, daemon=True).start()
 
+def reset_acl(path):
+    if os.name != "nt":
+        return
+
+    subprocess.run(
+        [
+            "icacls",
+            str(path),
+            "/reset",
+            "/T",
+            "/Q",
+        ],
+        check=True,
+        capture_output=True,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
 
 def swap(base, work, start):
     backup = work / "backup"
@@ -155,6 +171,10 @@ def swap(base, work, start):
             (base / name).rename(backup / name)
             moved.append(name)
             (work / "MHXY" / name).rename(base / name)
+
+            # Restore inherited Windows permissions.
+            reset_acl(base / name)
+
         start()
     except Exception:
         for name in reversed(moved):
