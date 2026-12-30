@@ -131,6 +131,17 @@ def compare(plans):
     return result
 
 
+def differences(data, reference, other):
+    """Never infer a gain by treating an unrecorded item as zero."""
+    items, _, totals = data[other]
+    base_items, _, base = data[reference]
+    if items.keys() != base_items.keys():
+        return None
+    delta = totals.copy()
+    delta.subtract(base)
+    return delta
+
+
 class Archive:
     def __init__(self, path=None):
         self.path = path or Path(os.environ.get("APPDATA") or Path.home()) / "MHXY" / "gear.db"

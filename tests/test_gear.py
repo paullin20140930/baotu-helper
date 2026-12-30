@@ -6,7 +6,7 @@ import unittest
 
 from PIL import Image
 
-from mhxy.gear import Archive, BASE, parse, reconcile, scan, values
+from mhxy.gear import Archive, BASE, compare, differences, parse, reconcile, scan, values
 
 
 def item(slot, stats):
@@ -19,6 +19,40 @@ class GearTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.db = Archive(Path(temp.name) / "gear.db")
         self.role = self.db.roles()[0]
+
+    def test_multi_slot_and_relative_comparison(self):
+        for slot, stats in [("武器", "伤害+400"), ("戒指", "伤害+45\n物理暴击等级+61"),
+                            ("耳饰", "伤害+61\n物理暴击等级+30")]:
+            self.db.save(self.role, BASE, item(slot, stats))
+        for plan in ("只换戒指", "换两件"):
+            self.db.create(self.role, plan)
+            self.db.save(self.role, plan, item("戒指", "伤害+80\n物理暴击等级+30"))
+        self.db.save(self.role, "换两件", item("耳饰", "伤害+70\n速度+4"))
+        result = compare(self.db.load(self.role))
+        self.assertEqual(result[BASE][2]["伤害"], 506)
+        self.assertEqual(result["换两件"][2]["伤害"], 550)
+        self.assertEqual(differences(result, BASE, "只换戒指")["物理暴击等级"], -31)
+        self.assertEqual(differences(result, "只换戒指", "换两件")["伤害"], 9)
+        self.assertEqual(differences(result, BASE, "换两件")["物理暴击等级"], -61)
+        self.assertEqual(differences(result, BASE, "换两件")["速度"], 4)
+        self.db.save(self.role, BASE, item("武器", "伤害+430"))
+        self.db.remove(self.role, "换两件", "戒指")
+        result = compare(self.db.load(self.role))
+        self.assertEqual(result["换两件"][2]["伤害"], 545)
+        self.assertEqual(result["只换戒指"][2]["伤害"], 571)
+        self.db.remove(self.role, "换两件")
+        self.assertNotIn("换两件", self.db.load(self.role))
+
+    def test_missing_reference_and_persistence(self):
+        self.db.create("另一个角色")
+        self.db.create(self.role, "备选")
+        self.db.save(self.role, "备选", item("鞋子", "速度+48"), b"photo")
+        restored = Archive(self.db.path)
+        data = compare(restored.load(self.role))
+        self.assertIsNone(differences(data, BASE, "备选"))
+        self.assertEqual(restored.picture(self.role, "备选", "鞋子"), b"photo")
+        self.assertEqual(restored.load("另一个角色"), {BASE: {}})
+        self.assertEqual(restored.load(self.role)[BASE], {})
 
     def test_values(self):
         self.assertEqual(values("体质-2\n速度+1.5\n速度+2\n抵抗封印命中率+7%"),

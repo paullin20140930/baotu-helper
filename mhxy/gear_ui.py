@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image
 
-from .gear import Archive, BASE, SLOTS, ATTRS, compare, scan
+from .gear import Archive, BASE, SLOTS, ATTRS, compare, differences, scan
 from .market import watch
 from .market.desktop import select_area
 from .ocr import create_engine
@@ -78,6 +78,9 @@ class GearPage:
         columns(self.slots, ["部位", "双击查看或修改", "来源"], [75, 136, 70])
         self.slots.tag_configure("new", foreground="#08766e")
         self.slots.bind("<Double-1>", lambda _: self.edit_selected())
+        self.slots.bind("<Motion>", self.preview)
+        self.slots.bind("<Leave>", self.hide_preview)
+        self.popup = self.hover = None
         tools = ttk.Frame(right)
         tools.pack(fill="x", pady=4)
         ttk.Label(tools, text="对比基准").pack(side="left")
@@ -136,6 +139,7 @@ class GearPage:
             self.refresh()
 
     def refresh(self):
+        self.hide_preview()
         self.plans = self.db.load(self.role.get())
         self.data = compare(self.plans)
         names = list(self.plans)
@@ -153,19 +157,45 @@ class GearPage:
         self.order = [ref] + [n for n in names if n != ref]
         labels = [f"{n} ({len(self.data[n][0])}/11)" for n in self.order]
         columns(self.totals, ["属性"] + labels, [120] + [143]*len(names))
+        deltas = [differences(self.data, ref, n) for n in self.order]
         attrs = set().union(*(d[2] for d in self.data.values()))
         for attr in sorted(attrs, key=lambda a: ATTRS.index(a.rstrip("%"))):
-            base = self.data[ref][2][attr]
             totals = [self.data[n][2][attr] for n in self.order]
-            if self.only.get() and all(v == base for v in totals):
+            if self.only.get() and not any(d and d[attr] for d in deltas):
                 continue
-            cells = [str(v) + (f"  ({v-base:+})" if v != base else "") for v in totals]
+            cells = []
+            for value, delta in zip(totals, deltas):
+                suffix = "  (缺项)" if delta is None else (f"  ({delta[attr]:+})" if delta[attr] else "")
+                cells.append(str(value) + suffix)
             self.totals.insert("", "end", iid=attr, values=[attr] + cells)
         unknown = set().union(*(set(p) for p in self.plans.values())) - self.plans[BASE].keys()
-        warning = "缺当前" + "、".join(s for s in SLOTS if s in unknown) + "，对应差值按空位计算。" if unknown else ""
+        warning = "缺当前" + "、".join(s for s in SLOTS if s in unknown) + "，部位不齐不计算差值。" if unknown else ""
         self.note.set(warning + "仅已录入的常驻属性，括号为相对基准的变化。点击属性查看来源。")
         self.show_detail("  ｜  ".join(f"{n}：{'、'.join(self.plans[n]) or '无替换'}" for n in names if n != BASE)
                          or "新建方案后，只需录入想换的部位。")
+
+    def hide_preview(self, event=None):
+        if self.popup:
+            self.popup.destroy()
+        self.popup = self.hover = None
+
+    def preview(self, event):
+        slot = self.slots.identify_row(event.y)
+        if slot == self.hover:
+            return
+        self.hide_preview()
+        item = self.data[self.plan.get()][0].get(slot)
+        if not item:
+            return
+        self.hover = slot
+        popup = self.popup = tk.Toplevel(self.root)
+        popup.overrideredirect(True)
+        popup.attributes("-topmost", True)
+        tk.Label(popup, text=item["name"] + "\n" + item["stats"], justify="left",
+                 bg="#143447", fg="white", padx=12, pady=8).pack()
+        popup.update_idletasks()
+        y = min(event.y_root, popup.winfo_screenheight() - popup.winfo_reqheight())
+        popup.geometry(f"+{event.x_root+18}+{max(0,y)}")
 
     def show_detail(self, text):
         self.detail.config(state="normal")
@@ -195,6 +225,7 @@ class GearPage:
         self.edit(self.plans[origin][slot], self.db.picture(self.role.get(), origin, slot), True)
 
     def edit(self, item, picture=None, fixed=False):
+        self.hide_preview()
         role, plan = self.role.get(), self.plan.get()
         win = tk.Toplevel(self.root)
         win.title(f"{role}  /  {plan} · 核对装备")
@@ -328,6 +359,7 @@ class GearPage:
         if self.busy:
             self.status.set("请等待识别完成并核对装备。")
             return False
+        self.hide_preview()
         self.active = False
         if self.timer:
             self.root.after_cancel(self.timer)

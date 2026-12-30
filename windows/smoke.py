@@ -20,10 +20,14 @@ root.iconbitmap(default=str(Path("windows/assistant.ico").resolve()))
 app = Assistant(root)
 assert app.updates.enabled and app.updates.current == Path("windows/VERSION").read_text().strip()
 assert app.updates.button.cget("text") == "检查更新"
-for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
+for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"):
     app.show(name)
     root.update()
     assert app.pages[name][0].winfo_ismapped()
+    if name == "装备":
+        gear = app.pages[name][1]
+        assert len(gear.slots.get_children()) == 11 and gear.active
+        assert gear.reference.get() == "当前穿戴"
     if name == "摆摊":
         market = app.pages[name][1]
         market.directory_path = Path("Samples").resolve()
@@ -84,6 +88,8 @@ for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
         root.update()
         assert yacha.overlay.winfo_ismapped()
     app.show("首页")
+    if name == "装备":
+        assert not gear.active and gear.timer is None
     if name in ("梦魇夜叉", "天地"):
         assert yacha.overlay is None
     root.update()
