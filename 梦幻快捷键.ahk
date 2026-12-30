@@ -287,13 +287,18 @@ DefendAfterSwitch(previous) {
         target := WinExist("A")
         if !target || target = previous
             continue
-        Sleep(100)
-        if ShouldStop() || !WinActive("ahk_id " target)
-            return
         try {
-            if IsOtherGame(previous, target, WinGetTitle(target)) && !TextFocused()
-                && !ShouldStop() && WinActive("ahk_id " target)
+            Loop 2 {
+                Sleep(100)
+                if ShouldStop() || !WinActive("ahk_id " target) || TextFocused()
+                    return
+                if !IsOtherGame(previous, target, WinGetTitle(target))
+                    return
                 Send("!d")
+            }
+            Sleep(100)
+            if !ShouldStop() && WinActive("ahk_id " target) && WinExist("ahk_id " previous)
+                Send("!{Tab}")
         }
         return
     }
