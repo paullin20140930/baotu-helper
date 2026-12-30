@@ -131,10 +131,21 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     info = dict(number=app.updates.current, url=archive.as_uri(),
                 size=archive.stat().st_size, digest=hashlib.sha256(archive.read_bytes()).hexdigest())
     work = update.prepare(base, info, lambda _: None)
-    # Close only the disposable test UI, after its normal startup handshake.
+    (work / "hotkeys").write_text("on", encoding="ascii")
+    # Verify the restarted process itself, not just the launcher's manifest.
     entry = work / "MHXY/app.pyw"
+    probe = """def probe_restart():
+        try:
+            hot = app.pages["快捷键"][1]
+            if (ctypes.windll.shell32.IsUserAnAdmin() and app.active == "首页"
+                    and hot.update_mode() == "on"):
+                (base / "restart-ok").touch()
+        finally:
+            app.close()
+    root.after(5000, probe_restart)
+    root.mainloop()"""
     entry.write_text(entry.read_text(encoding="utf8").replace(
-        "root.mainloop()", "root.after(5000, root.destroy)\n    root.mainloop()"), encoding="utf8")
+        "root.mainloop()", probe), encoding="utf8")
     subprocess.run([str(base / "python/python.exe"), "-E", "-s", "-B", "-c",
                     "from pathlib import Path; from mhxy.update import detach; "
                     "import sys; detach(Path.cwd(), Path(sys.argv[1]))", str(work)],
@@ -146,3 +157,4 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     assert (base / update.VERSION).read_text().strip() == app.updates.current
     assert (base / "keep.txt").read_text() == "keep"
     time.sleep(6)
+    assert (base / "restart-ok").is_file(), "Admin restart or background hotkey restore failed"

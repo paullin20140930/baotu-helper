@@ -105,7 +105,7 @@ class Updates:
         ttk.Label(body, text=info["notes"] or "此版本没有附加说明。", wraplength=420,
                   justify="left").pack(anchor="w", pady=12)
         note = (f"下载约 {info['size']/1024**2:.1f} MB。校验后将关闭助手和快捷键并重启。"
-                "重启需要管理员权限。保留已保存的数据。" if self.enabled else "源码环境仅支持检查版本，请通过 Windows 便携版安装更新。")
+                "重启需要管理员权限。保留已保存的数据，并恢复快捷键开关状态。" if self.enabled else "源码环境仅支持检查版本，请通过 Windows 便携版安装更新。")
         ttk.Label(body, text=note, wraplength=420, justify="left").pack(anchor="w", pady=(0, 16))
         ttk.Button(body, text="稍后提醒", command=dialog.destroy).pack(side="left")
 

@@ -52,3 +52,66 @@ class UpdateResumeTests(TestCase):
             update.ensure_admin(self.base, self.work)
         shell.ShellExecuteW.assert_called_once()
         self.assertFalse((self.work / "ready").exists())
+
+    @patch("mhxy.update.Thread")
+    def test_mode_survives_one_update(self, thread):
+        for mode in (None, "on", "off", "unknown"):
+            with self.subTest(mode=mode):
+                if mode:
+                    (self.work / "hotkeys").write_text(mode)
+                self.assertEqual(update.confirm_start(self.base, self.work),
+                                 mode if mode in ("on", "off") else None)
+                self.assertTrue((self.work / "ready").exists())
+        (self.work / "done").touch()
+        self.assertIsNone(update.confirm_start(self.base, self.work))
+
+    @patch("mhxy.desktop.ctypes.windll", create=True)
+    def test_query_live_state(self, dll):
+        hot = Hotkeys.__new__(Hotkeys)
+        hot.proc = Mock()
+        hot.proc.poll.return_value = None
+        hot.hwnd = 123
+        for code, expected in [(1, "on"), (2, "off"), (0, "off")]:
+            def respond(hwnd, msg, w, l, flags, ms, result):
+                self.assertEqual(msg, 0x8003)
+                result._obj.value = code
+                return bool(code)
+            dll.user32.SendMessageTimeoutW.side_effect = respond
+            self.assertEqual(hot.update_mode(), expected)
+        hot.proc = None
+        self.assertIsNone(hot.update_mode())
+
+    @patch("mhxy.update.detach")
+    def test_update_saves_mode_and_recovers_from_detach_failure(self, detach):
+        app = Assistant.__new__(Assistant)
+        app.updates = SimpleNamespace(installing=False)
+        hot = Mock(proc=None)
+        hot.update_mode.return_value = "on"
+        app.pages = {"快捷键": (Mock(), hot)}
+        app.root = Mock()
+        app.leave = Mock(return_value=True)
+        app.show = Mock()
+        detach.side_effect = OSError("failed")
+        with self.assertRaises(OSError):
+            app.close(self.work)
+        self.assertEqual((self.work / "hotkeys").read_text(), "on")
+        app.show.assert_called_once_with("首页")
+        hot.stop.assert_called_once()
+        hot.start.assert_called_once_with(paused=False)
+        app.root.destroy.assert_not_called()
+
+    @patch("mhxy.desktop.subprocess.Popen")
+    def test_restore_without_navigation_or_extra_toggle(self, popen):
+        app = Assistant.__new__(Assistant)
+        app.active = "首页"
+        hot = Hotkeys.__new__(Hotkeys)
+        hot.proc = None
+        hot.poll = Mock()
+        app.pages = {"快捷键": (Mock(), hot)}
+        app.restore_hotkeys(None)
+        popen.assert_not_called()
+        app.restore_hotkeys("off")
+        self.assertEqual(popen.call_args.args[0][-2:], ["--managed", "--paused"])
+        app.restore_hotkeys("on")
+        popen.assert_called_once()
+        self.assertEqual(app.active, "首页")

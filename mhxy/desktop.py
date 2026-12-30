@@ -137,6 +137,16 @@ class Assistant:
         if hasattr(page, "enter"):
             page.enter()
 
+    def restore_hotkeys(self, mode):
+        if mode not in ("on", "off") or self.hotkeys_running():
+            return
+        try:
+            if "快捷键" not in self.pages:
+                frame = tk.Frame(self.body, bg=BG)
+                self.pages["快捷键"] = (frame, Hotkeys(frame))
+            self.pages["快捷键"][1].start(paused=mode == "off")
+        except OSError as exc:
+            messagebox.showwarning("快捷键未恢复", f"请在快捷键页重新启动。{exc}")
 
     def close(self, update_work=None):
         if self.updates.installing:
@@ -153,12 +163,22 @@ class Assistant:
                 if not messagebox.askyesno("保存打图记录", "本轮尚未结束。保存 JSON 并退出助手？"):
                     return
                 treasure.scanner.save_results()
+        hot = self.pages["快捷键"][1] if "快捷键" in self.pages else None
+        mode = hot.update_mode() if hot and update_work else None
+        if mode:
+            (update_work / "hotkeys").write_text(mode, encoding="ascii")
         if self.leave():
-            if "快捷键" in self.pages:
-                self.pages["快捷键"][1].stop()
-            if update_work:
-                from .update import detach
-                detach(BASE, update_work)
+            try:
+                if hot:
+                    hot.stop()
+                if update_work:
+                    from .update import detach
+                    detach(BASE, update_work)
+            except Exception:
+                self.active = None
+                self.show("首页")
+                self.restore_hotkeys(mode)
+                raise
             self.root.destroy()
             return True
 
@@ -188,11 +208,32 @@ class Hotkeys:
         button(controls, "停止", self.stop, MUTED).pack(side="left", padx=10)
         label(panel, "如果游戏以管理员身份运行，请退出助手，右键主程序选择「以管理员身份运行」。", 10, MUTED).pack(anchor="w", pady=(12, 0))
 
+    def update_mode(self):
+        if self.proc is None or self.proc.poll() is not None:
+            return None
+        # Query the script directly, including when its status label is stale.
+        if self.hwnd:
+            state = ctypes.c_size_t()
+            ok = ctypes.windll.user32.SendMessageTimeoutW(
+                ctypes.c_void_p(self.hwnd), 0x8003, 0, 0, 2, 500, ctypes.byref(state))
+            if ok and state.value == 1:
+                return "on"
+        # Fail closed if the script has not started or is no longer responding.
+        return "off"
+
+    def start(self, paused=False):
+        if self.proc is not None:
+            return
+        folder = BASE / "hotkeys"
+        args = [str(folder / "AutoHotkey64.exe"), "SuiteHotkeys.ahk", "--managed"]
+        if paused:
+            args.append("--paused")
+        self.proc = subprocess.Popen(args, cwd=folder)
+        self.poll()
+
     def switch(self):
         if self.proc is None:
-            folder = BASE / "hotkeys"
-            self.proc = subprocess.Popen([str(folder / "AutoHotkey64.exe"), "SuiteHotkeys.ahk", "--managed"], cwd=folder)
-            self.poll()
+            self.start()
         elif self.hwnd:
             ctypes.windll.user32.PostMessageW(ctypes.c_void_p(self.hwnd), 0x8001, 0, 0)
 

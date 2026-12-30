@@ -37,7 +37,11 @@ try:
     app = Assistant(root)
     if update_work:
         from mhxy.update import confirm_start
-        root.after_idle(confirm_start, base, Path(update_work))
+        def finish_update():
+            mode = confirm_start(base, Path(update_work))
+            if mode:
+                app.restore_hotkeys(mode)
+        root.after_idle(finish_update)
     elif app.updates.enabled:
         root.after(1500, app.updates.check)
     root.mainloop()

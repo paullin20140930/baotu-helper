@@ -162,6 +162,8 @@ def ensure_admin(base, work, retried=False):
 def confirm_start(base, work):
     if not valid_restart(base, work):
         return
+    marker = work / "hotkeys"
+    mode = marker.read_text(encoding="ascii") if marker.is_file() else ""
     (work / "ready").touch()
 
     def cleanup():
@@ -176,6 +178,7 @@ def confirm_start(base, work):
                 shutil.rmtree(work, ignore_errors=True)
                 return
     Thread(target=cleanup, daemon=True).start()
+    return mode if mode in ("on", "off") else None
 
 
 def reset_acl(path):
