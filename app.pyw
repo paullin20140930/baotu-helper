@@ -8,6 +8,17 @@ base = Path(__file__).resolve().parent
 os.chdir(base)
 update_work = os.environ.pop("MHXY_UPDATE_WORK", "")
 if sys.platform == "win32":
+    retried = len(sys.argv) == 3 and sys.argv[1] == "--resume-update"
+    if retried:
+        update_work = sys.argv[2]
+    if update_work:
+        from mhxy.update import ensure_admin
+        try:
+            if not ensure_admin(base, Path(update_work), retried):
+                sys.exit(0)
+        except Exception:
+            # The detached installer detects failure and rolls the files back.
+            sys.exit(1)
     ctypes.windll.user32.SetProcessDPIAware()
     ctypes.windll.kernel32.CreateMutexW.restype = ctypes.c_void_p
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\MHXY-Assistant-Desktop")

@@ -126,9 +126,41 @@ def detach(base, work):
     raise RuntimeError("更新程序启动超时")
 
 
+def valid_restart(base, work):
+    return (work.parent == base.parent and work.name.startswith(".mhxy-update-")
+            and work.resolve() == work and (work / "waiting").is_file()
+            and (work / "backup").is_dir() and not (work / "done").exists())
+
+
+def ensure_admin(base, work, retried=False):
+    """Before acquiring the singleton mutex, elevate legacy non-admin restarts.
+
+    The older installer watches this process until it sees ready. Keep the
+    bootstrap alive until it has acknowledged the elevated child's startup.
+    """
+    if not valid_restart(base, work):
+        raise RuntimeError("更新重启目录无效")
+    shell = ctypes.windll.shell32
+    if shell.IsUserAnAdmin():
+        return True
+    if retried:
+        raise RuntimeError("未获得管理员权限")
+    execute = shell.ShellExecuteW
+    execute.restype = ctypes.c_void_p
+    args = subprocess.list2cmdline(["-E", "-s", "-B", str(base / "app.pyw"),
+                                   "--resume-update", str(work)])
+    result = execute(None, "runas", str(base / "python/pythonw.exe"), args, str(base), 1)
+    if not result or result <= 32:
+        raise RuntimeError("未允许管理员启动")
+    for _ in range(600):
+        if (work / "done").exists() or not work.exists():
+            return False
+        time.sleep(.1)
+    raise RuntimeError("等待管理员启动超时")
+
+
 def confirm_start(base, work):
-    if (work.parent != base.parent or not work.name.startswith(".mhxy-update-")
-            or not (work / "waiting").is_file() or not (work / "backup").is_dir()):
+    if not valid_restart(base, work):
         return
     (work / "ready").touch()
 
@@ -144,6 +176,7 @@ def confirm_start(base, work):
                 shutil.rmtree(work, ignore_errors=True)
                 return
     Thread(target=cleanup, daemon=True).start()
+
 
 def reset_acl(path):
     if os.name != "nt":

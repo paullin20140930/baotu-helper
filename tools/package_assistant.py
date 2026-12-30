@@ -12,11 +12,15 @@ OUTPUT = DIST / "MHXY-Win7-x64.zip"
 
 
 def build():
+    launcher = (BUILD / "Assistant.exe").read_bytes()
+    manifest = (ROOT / "windows/launcher.manifest").read_bytes().strip()
+    if b'level="requireAdministrator"' not in manifest or manifest not in launcher:
+        raise ValueError("Windows launcher manifest is stale. Run sh windows/build.sh before packaging.")
     tmp = OUTPUT.with_suffix(".tmp")
     with ZipFile(tmp, "w", ZIP_DEFLATED, compresslevel=6) as out:
         def put(name, data):
             out.writestr("MHXY/" + name, data)
-        put("梦幻助手.exe", (BUILD / "Assistant.exe").read_bytes())
+        put("梦幻助手.exe", launcher)
         put("windows/VERSION", (ROOT / "windows/VERSION").read_bytes())
         put("windows/assistant.ico", (ROOT / "windows/assistant.ico").read_bytes())
         put("app.pyw", (ROOT / "app.pyw").read_bytes())
