@@ -66,3 +66,22 @@ class YachaTests(unittest.TestCase):
             ImageDraw.Draw(im).text((125, 140), "梦魇夜叉",
                                     font=ImageFont.truetype(str(font), size), fill="yellow")
             self.assertEqual(len(detector.detect(np.asarray(im))), 1, size)
+
+    def test_real_nameplates_and_movement(self):
+        from mhxy.yacha import shadow_edges
+        root = Path(__file__).parent / "fixtures/yacha"
+        engine = Mock(side_effect=AssertionError("template must not wait for OCR"))
+        detector = Detector(engine)
+        for i, (name, x, y, w, h) in enumerate([
+            ("huaguoshan.jpg", 347, 483, 62, 16),
+            ("beiju.jpg", 710, 562, 50, 13),
+        ]):
+            with Image.open(root / name) as im:
+                rgb = np.asarray(im.convert("RGB"))
+            # The distributed asset contains only binary shadow masks.
+            edges = shadow_edges(rgb)[y:y+h, x:x+w]
+            np.testing.assert_array_equal(detector.shapes[i], (edges > 22).astype("uint8")*255)
+            self.assertEqual(detector.detect(rgb), [(x, y, w, h)])
+            shifted = np.roll(rgb, (36, -130), axis=(0, 1))
+            self.assertEqual(detector.detect(shifted), [(x-130, y+36, w, h)])
+            self.assertFalse(detector.detect(rgb[:8, :8]))

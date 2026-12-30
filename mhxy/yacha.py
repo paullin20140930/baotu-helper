@@ -1,10 +1,34 @@
 """Offline nameplate detection. Coordinates are relative to the captured client."""
 import re
+from pathlib import Path
 from time import monotonic
 
 import cv2
 import numpy as np
 from PIL import Image
+
+
+def shadow_edges(rgb):
+    # Dark glyph shadows survive JPEG chroma loss on green ground and blue snow.
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    return cv2.subtract(cv2.blur(gray, (5, 5)), gray)
+
+
+def find_shapes(rgb, shapes):
+    edges = shadow_edges(rgb)
+    hits = []
+    for shape in shapes:
+        h, w = shape.shape
+        if edges.shape[0] < h or edges.shape[1] < w:
+            continue
+        scores = cv2.matchTemplate(edges, shape, cv2.TM_CCOEFF_NORMED)
+        while True:
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score < .58:
+                break
+            hits.append((x, y, w, h))
+            scores[max(0, y-h):y+h, max(0, x-w):x+w] = 0
+    return hits
 
 
 def candidates(rgb):
@@ -32,20 +56,26 @@ def matches(text, score):
 class Detector:
     def __init__(self, engine):
         self.engine = engine
+        with np.load(Path(__file__).with_name("yacha_shapes.npz")) as archive:
+            self.shapes = list(archive.values())
         self.cache = []
         self.offset = 0
 
     def detect(self, rgb, limit=6):
+        hits = find_shapes(rgb, self.shapes)
+        if hits and limit is not None:
+            return hits
         mask, boxes = candidates(rgb)
         # Rotate through busy scenes rather than starving less central labels.
         start = self.offset % max(1, len(boxes))
         self.offset = start + (limit or 0)
         now = monotonic()
         self.cache = [entry for entry in self.cache if entry[0] > now]
-        hits = []
         attempts = 0
         for box in boxes[start:] + boxes[:start]:
             x, y, w, h = box
+            if any(abs(x-left) < w/2 and abs(y-top) < h/2 for left, top, _, _ in hits):
+                continue
             ink = mask[y:y+h, x:x+w]
             signature = cv2.resize(ink, (64, 16), interpolation=cv2.INTER_AREA)
             hit = next((ok for _, ref, ok in self.cache
