@@ -51,18 +51,25 @@ class MarketWatchTests(unittest.TestCase):
         self.assertEqual((len(fresh), skipped), (1, 1))
         self.assertEqual(len(scan.call_args.args[0]), 1)
 
-    @patch("mhxy.market.desktop.Thread")
+    def test_selection(self):
+        self.assertEqual(watch.selection(220, 130, 10, 5, (200, 120)), (10, 5, 200, 120))
+        self.assertIsNone(watch.selection(10, 10, 14, 15, (200, 120)))
+
+    @patch("mhxy.market.watch.window_program", return_value="game")
     @patch("mhxy.market.watch.can_capture", return_value=True)
     @patch("mhxy.market.watch.s_down", side_effect=[True, True, False, True])
-    def test_key_repeat_and_return_home(self, down, allowed, thread):
+    def test_key_repeat_and_return_home(self, down, allowed, foreground):
         page = Market.__new__(Market)
         page.active, page.busy, page.last_key = True, True, False
         page.root, page.watcher, page.describe = Mock(), Mock(), Mock()
         page.directory_path, page.box, page.program = self.folder, self.box, "game"
         page.capture_events, page.watch_timer = Queue(), "folder"
+        page.root.grab_current.return_value = None
+        page.select_region = Mock()
+        page.box = None
         for _ in range(4):
             page.check_key()
-        self.assertEqual(thread.call_count, 2)
+        self.assertEqual(page.select_region.call_count, 2)
         page.leave()
         page.check_key()
         page.check_folder()
@@ -79,3 +86,45 @@ class MarketWatchTests(unittest.TestCase):
             self.assertTrue(watch.can_capture("game", self.box))
             dll.user32.GetAsyncKeyState.return_value = 0x8000
             self.assertFalse(watch.can_capture("game", self.box))
+
+    @patch("mhxy.market.desktop.ImageTk.PhotoImage")
+    @patch("mhxy.market.desktop.ImageGrab.grab")
+    @patch("mhxy.market.desktop.tk.Canvas")
+    @patch("mhxy.market.desktop.tk.Toplevel")
+    @patch("mhxy.market.desktop.ctypes.windll", create=True)
+    def test_drag_save_and_enqueue(self, dll, top, canvas, grab, photo):
+        from types import SimpleNamespace
+        page = Market.__new__(Market)
+        page.active, page.busy, page.program = True, False, None
+        page.root, page.remember, page.describe = Mock(), Mock(), Mock()
+        page.root.grab_current.return_value = None
+        page.watcher = watch.FolderWatch(self.folder)
+        page.directory_path, page.capture_events = self.folder, Queue()
+        page.start = Mock()
+        dll.user32.GetSystemMetrics.return_value = 0
+        frame = Image.new("RGB", (400, 300), "white")
+        frame.paste("blue", (10, 20, 210, 120))
+        grab.return_value = frame
+        bindings = {}
+        canvas.return_value.bind.side_effect = bindings.__setitem__
+        top.return_value.bind.side_effect = bindings.__setitem__
+
+        def drag():
+            bindings["<ButtonPress-1>"](SimpleNamespace(x=210, y=120))
+            bindings["<ButtonRelease-1>"](SimpleNamespace(x=10, y=20))
+
+        top.return_value.wait_window.side_effect = drag
+        page.select_region("game")
+        ok, path = page.capture_events.get(timeout=3)
+        self.assertTrue(ok, path)
+        with Image.open(path) as saved:
+            self.assertEqual(saved.size, (200, 100))
+            self.assertEqual(saved.getcolors(), [(20000, (0, 0, 255))])
+        self.assertEqual(page.program, "game")
+        page.check_folder()
+        page.check_folder()
+        page.start.assert_called_once_with([path], automatic=True)
+        for cancel in ("<Escape>", "<Button-3>"):
+            top.return_value.wait_window.side_effect = lambda: bindings[cancel](None)
+            page.select_region("game")
+        self.assertEqual(list(self.folder.glob("*.png")), [path])

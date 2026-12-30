@@ -57,10 +57,12 @@ UpdateHotkeyStatus() {
 
 #SuspendExempt
 
+#HotIf !WinActive("MHXY-Market-Selection")
 $Esc:: {
     ToggleHotkeys()
     KeyWait("Esc")
 }
+#HotIf
 
 ToggleHotkeys() {
     global CancelRequested

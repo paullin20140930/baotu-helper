@@ -1,7 +1,6 @@
 """Windows desktop interface. All Tk calls stay on the main thread."""
 import os
 import ctypes
-import sys
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -216,6 +215,7 @@ class Market:
         frame = ImageGrab.grab(all_screens=True)
         overlay = tk.Toplevel(self.root)
         try:
+            overlay.title("MHXY-Market-Selection")
             overlay.overrideredirect(True)
             overlay.geometry(f"{frame.width}x{frame.height}+{left}+{top}")
             overlay.attributes("-topmost", True)
@@ -255,6 +255,7 @@ class Market:
             canvas.bind("<ButtonRelease-1>", finish)
             overlay.bind("<Button-3>", lambda _: overlay.destroy())
             overlay.bind("<Escape>", lambda _: overlay.destroy())
+            overlay.wait_visibility()
             overlay.grab_set()
             overlay.focus_force()
             overlay.wait_window()
@@ -264,10 +265,6 @@ class Market:
         if not selected or not self.active or not self.watcher:
             return
         box = selected[0]
-        # screen_box = (left+box[0], top+box[1], left+box[2], top+box[3])
-        # if watch.window_program(screen_box) != program:
-        #     self.status.set("请在按 S 时所在的游戏窗口内框选。")
-        #     return
         if self.program != program:
             self.program, self.box = program, None
             self.remember()
