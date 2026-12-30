@@ -134,15 +134,46 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     (work / "hotkeys").write_text("on", encoding="ascii")
     # Verify the restarted process itself, not just the launcher's manifest.
     entry = work / "MHXY/app.pyw"
-    probe = """def probe_restart():
+    probe = """import time
+
+    probe_deadline = time.monotonic() + 20
+
+    def probe_restart():
         try:
-            hot = app.pages["快捷键"][1]
-            if (ctypes.windll.shell32.IsUserAnAdmin() and app.active == "首页"
-                    and hot.update_mode() == "on"):
+            admin = bool(
+                ctypes.windll.shell32.IsUserAnAdmin()
+            )
+
+            page = app.active
+
+            hot_page = app.pages.get("快捷键")
+            hot = hot_page[1] if hot_page else None
+            mode = hot.update_mode() if hot else None
+
+            if admin and page == "首页" and mode == "on":
+                app.close()
                 (base / "restart-ok").touch()
-        finally:
+                return
+
+            if time.monotonic() < probe_deadline:
+                root.after(250, probe_restart)
+                return
+
+            raise RuntimeError(
+                f"Restart verification failed: "
+                f"admin={admin}, page={page!r}, "
+                f"hotkey_mode={mode!r}, "
+                f"hwnd={hot.hwnd if hot else None}"
+            )
+
+        except Exception:
+            (base / "restart-error.txt").write_text(
+                traceback.format_exc(),
+                encoding="utf8"
+            )
             app.close()
-    root.after(5000, probe_restart)
+
+    root.after(250, probe_restart)
     root.mainloop()"""
     entry.write_text(entry.read_text(encoding="utf8").replace(
         "root.mainloop()", probe), encoding="utf8")
