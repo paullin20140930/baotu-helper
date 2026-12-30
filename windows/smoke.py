@@ -156,5 +156,22 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     assert not work.exists(), "Installer did not complete the startup handshake"
     assert (base / update.VERSION).read_text().strip() == app.updates.current
     assert (base / "keep.txt").read_text() == "keep"
-    time.sleep(6)
-    assert (base / "restart-ok").is_file(), "Admin restart or background hotkey restore failed"
+    deadline = time.monotonic() + 30
+
+    while time.monotonic() < deadline:
+        if (base / "restart-ok").is_file():
+            break
+        if (base / "restart-error.txt").is_file():
+            break
+        time.sleep(.25)
+
+    error_file = base / "restart-error.txt"
+
+    if error_file.is_file():
+        raise AssertionError(
+            error_file.read_text(encoding="utf8")
+        )
+
+    assert (base / "restart-ok").is_file(), (
+        "Admin restart or background hotkey restore timed out"
+    )
