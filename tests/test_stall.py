@@ -55,3 +55,26 @@ class StallTests(unittest.TestCase):
                                 "落岩精通 落岩 吸血 强力 冥思 "
                                 "魔之心 隐身 火属性吸收 合纵 水攻精通 "
                                 "盾气 魔之心 水属性吸收 夜战 雷属性吸收").split())
+
+    def test_whole_window_with_margin_and_page_tab(self):
+        from mhxy.market.stall import inventory_region
+        from PIL import ImageOps
+        for file, left, top in (("mixed.jpg", 298, 60), ("page_tab.jpg", 294, 57)):
+            with Image.open(Path(__file__).parent / "fixtures/stall" / file) as image:
+                expected = image.crop((left, top, left+255, top+204))
+                for frame in (image, ImageOps.expand(image, (30, 16, 10, 12))):
+                    self.assertEqual(inventory_region(frame).tobytes(), expected.tobytes())
+
+    @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
+    def test_uploaded_whole_windows(self):
+        from mhxy.ocr import create_engine
+        engine = create_engine()
+        folder = Path(__file__).parent / "fixtures/stall"
+        with Image.open(folder / "mixed.jpg") as image:
+            self.assertEqual(read_grid(image, engine), ["", ""] + (
+                "飞行 夜战 驱鬼 驱鬼 连击 连击 法术抵抗 水攻 飞行 再生 烈火精通 隐身 雷击 "
+                "幸运 偷袭 吸血 吸血 吸血").split())
+        with Image.open(folder / "page_tab.jpg") as image:
+            self.assertEqual(read_grid(image, engine), (
+                "进击法暴 落岩 鬼魂术 法术连击 吸血 落岩精通 落岩 吸血 强力 冥思 "
+                "魔之心 隐身 火属性吸收 合纵 水攻精通 盾气 魔之心 水属性吸收 夜战 雷属性吸收").split())

@@ -2,6 +2,9 @@
 import tkinter as tk
 from collections import defaultdict
 
+import cv2
+import numpy as np
+
 from ..ocr import create_engine
 from .report import money, summaries
 from .scan import correct_name
@@ -9,10 +12,41 @@ from .scan import correct_name
 ALIASES = {f"{element}吸收": f"{element}属性吸收" for element in "水火雷土"}
 
 
-def read_grid(image, engine=None):
+def inventory_region(image):
+    """Find the light inventory rectangle, excluding the optional page tab."""
+    gray = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    mask = cv2.morphologyEx((gray > 85).astype(np.uint8), cv2.MORPH_CLOSE,
+                            np.ones((3, 3), np.uint8))
+    candidates = []
+    for rect in cv2.connectedComponentsWithStats(mask)[2][1:]:
+        x, y, width, height, area = map(int, rect)
+        if height < 120 or not 1.20 <= width/height <= 1.40 or area < width*height*.55:
+            continue
+        # Height determines the pitch even when a page number touches the grid.
+        pitch = (height + 1) / 4
+        grid = gray[y:y+height, x:x+round(5*pitch)-1]
+
+        def dividers(pixels, count):
+            # Internal grid lines run almost uninterrupted across the panel.
+            dark = (pixels < 135).mean(axis=0)
+            return sum(dark[round(i*pitch)-3:round(i*pitch)+2].max() > .75
+                       for i in range(1, count))
+
+        lines = dividers(grid, 5) + dividers(grid.T, 4)
+        if lines >= 6:
+            left, top = max(0, x-1), max(0, y-1)
+            candidates.append((lines, area, (left, top, left+round(5*pitch), top+height+1)))
+    if candidates:
+        return image.crop(max(candidates)[2])
     width, height = image.size
-    if width < 150 or height < 120 or not 1.16 <= width / height <= 1.34:
-        raise ValueError("请只框选完整的 5 列 × 4 行物品格，不含标题和按钮")
+    if width >= 150 and height >= 120 and 1.16 <= width/height <= 1.34:
+        return image
+    raise ValueError("未找到物品栏，请框选整个摊位窗口或完整的 5×4 物品格")
+
+
+def read_grid(image, engine=None):
+    image = inventory_region(image)
+    width, height = image.size
     engine = engine or create_engine()
     names = []
     for i in range(20):

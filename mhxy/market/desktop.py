@@ -139,7 +139,7 @@ class Market:
     def describe(self):
         self.monitor.configure(text=("暂停监控" if self.watcher else "开始监控") + (" · Esc 1秒" if self.embedded else ""))
         if self.panel:
-            self.info.set("我的摊位 · 大写 S 框选右侧 5 列 × 4 行物品格，不保存截图")
+            self.info.set("我的摊位 · 大写 S 框选整个摊位窗口或物品格，不保存截图")
             return
         self.folder.configure(text="更改目录" if self.directory_path else "选择目录")
         if not self.directory_path:
@@ -237,14 +237,14 @@ class Market:
                 return
             self.panel = StallPanel(self.root, self.toggle_panel)
             self.own.configure(text="退出我的摊位")
-            self.status.set("切回游戏，大写 S 框选物品格。悬停本助手的格子查看详情。")
+            self.status.set("切回游戏，大写 S 框选整个摊位窗口。悬停本助手的格子查看详情。")
             self.update_panel()
         self.describe()
 
     def update_panel(self):
         if self.panel:
             entries = self.result[0] if self.result else []
-            title = "我的摊位 · 大写 S 框选 5 列 × 4 行"
+            title = "我的摊位 · 大写 S 框选整个摊位窗口"
             if not entries:
                 title = "暂无行情 · 请先采集或点「手动扫描」"
             self.panel.update(prices(entries, self.rules), title)
@@ -271,7 +271,7 @@ class Market:
                 return
             names, error = results.get_nowait()
             if error or not any(names):
-                panel.update({}, "未识别，请用大写 S 重新框选物品格")
+                panel.update({}, error or "已找到物品栏，未读到名称，请检查黄色文字是否清晰")
                 self.status.set(error or "未识别到物品，请重新框选")
                 return
             panel.names = names
@@ -308,7 +308,7 @@ class Market:
             canvas.create_image(0, 0, anchor="nw", image=photo)
             hint = canvas.create_text(25-left, 25-top, anchor="nw", fill="white",
                                       font=("Microsoft YaHei UI", 16, "bold"),
-                                      text=("只框选右侧 5 列 × 4 行物品格，松开查价。右键或 Esc 取消。"
+                                      text=("只框选整个摊位窗口或物品格，松开查价。右键或 Esc 取消。"
                                             if panel else "拖动框选摊位，松开保存。右键或 Esc 取消。"))
             start, selected = [], []
             rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=3)
