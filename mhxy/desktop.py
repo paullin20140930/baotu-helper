@@ -53,7 +53,7 @@ class Assistant:
         for i, (title, symbol, description, action, color) in enumerate([
             ("打图", "图", "扫描藏宝图提示\n按地图整理包裹位置", "进入分图", "#126e69"),
             ("摆摊", "价", "批量读取摊位截图\n对比摆摊价与求购价", "打开比价", "#265d94"),
-            ("天罡星", "罡", "匹配天罡星名牌\n标记位置并响铃", "查找天罡", "#944531"),
+            ("天地", "星", "天罡与地煞提醒\n按星级筛选", "查找天地", "#944531"),
             ("梦魇夜叉", "夜", "识别场景黄字\n标记位置并响铃", "查找夜叉", "#704586"),
             ("快捷键", "键", "管理战斗和组队按键\n在游戏中查看开关状态", "管理快捷键", "#80562e"),
         ]):
@@ -95,7 +95,7 @@ class Assistant:
                 elif name == "摆摊":
                     from .market.desktop import Market
                     page = Market(frame, embedded=True)
-                elif name in ("梦魇夜叉", "天罡星"):
+                elif name in ("梦魇夜叉", "天地"):
                     from .yacha_desktop import Yacha
                     page = Yacha(frame, name)
                 else:

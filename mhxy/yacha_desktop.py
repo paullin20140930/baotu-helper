@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
 from .ocr import create_engine
-from .tiangang import Tiangang
+from .tiandi import Tiandi
 from .yacha import Alerts, Detector
 
 
@@ -41,9 +41,9 @@ def region(target):
     return origin.x, origin.y, rect.right, rect.bottom
 
 
-def observe(stop, events, target, path, mode):
+def observe(stop, events, target, path, mode, filters=()):
     try:
-        detector = Tiangang() if mode == "天罡星" else Detector(create_engine())
+        detector = Tiandi(*filters) if mode == "天地" else Detector(create_engine())
         if path:
             with Image.open(path) as image:
                 frame = image.convert("RGB")
@@ -88,6 +88,18 @@ class Yacha:
         self.file.pack(side="left", padx=10)
         self.sound = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="发现时响铃", variable=self.sound, bg=BG).pack(side="left")
+        self.options = []
+        if mode == "天地":
+            filters = tk.Frame(frame, bg=BG)
+            filters.pack(fill="x", padx=22, pady=(0, 10))
+            self.sky = tk.BooleanVar(value=True)
+            self.earth = tk.BooleanVar(value=True)
+            self.levels = {n: tk.BooleanVar(value=n >= 4) for n in range(1, 8)}
+            for title, var in [("天罡星", self.sky), ("地煞星", self.earth)] + [
+                    (f"{n} 星", var) for n, var in self.levels.items()]:
+                option = tk.Checkbutton(filters, text=title, variable=var, bg=BG)
+                option.pack(side="left", padx=3)
+                self.options.append(option)
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
         label(frame, "开始后请在 3 秒内切回游戏。仅识别前台窗口的黄色名牌，切走自动暂停。", 10, MUTED).pack(anchor="w", padx=22, pady=6)
@@ -105,6 +117,8 @@ class Yacha:
         self.timer = self.stop_event = self.overlay = self.target = None
         self.start.configure(text="开始监控")
         self.file.configure(state="normal")
+        for option in getattr(self, "options", ()):
+            option.configure(state="normal")
         self.preview.configure(image="", text=f"{self.mode} · 发现时标出名字的位置，请手动操作。")
         self.preview.image = None
         self.status.configure(text="未监控 · 可先测试一张游戏截图")
@@ -124,6 +138,15 @@ class Yacha:
             self.begin(path)
 
     def begin(self, path):
+        self.filters = ()
+        if self.mode == "天地":
+            levels = tuple(n for n, var in self.levels.items() if self.earth.get() and var.get())
+            if not self.sky.get() and not levels:
+                self.status.configure(text="请勾选天罡星，或勾选地煞星并选择至少一个星级。")
+                return
+            self.filters = (self.sky.get(), levels)
+            for option in self.options:
+                option.configure(state="disabled")
         self.stop_event = Event()
         self.events = Queue()
         self.alerts = Alerts()
@@ -146,7 +169,7 @@ class Yacha:
                 self.status.configure(text="没有选中外部窗口，请重新开始并切回游戏。")
                 return
         self.status.configure(text="正在加载本地识别模型…")
-        Thread(target=observe, args=(self.stop_event, self.events, self.target, path, self.mode), daemon=True).start()
+        Thread(target=observe, args=(self.stop_event, self.events, self.target, path, self.mode, self.filters), daemon=True).start()
         self.poll()
 
     def poll(self):

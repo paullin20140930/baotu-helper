@@ -13,7 +13,7 @@ from mhxy.baotu.scanner import BaotuScanner
 root = tk.Tk()
 root.iconbitmap(default=str(Path("windows/assistant.ico").resolve()))
 app = Assistant(root)
-for name in ("打图", "摆摊", "梦魇夜叉", "天罡星", "快捷键"):
+for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
     app.show(name)
     root.update()
     assert app.pages[name][0].winfo_ismapped()
@@ -50,16 +50,17 @@ for name in ("打图", "摆摊", "梦魇夜叉", "天罡星", "快捷键"):
         entries = [w for w in dialog.winfo_children() if isinstance(w, ttk.Entry)]
         assert tuple(w.get() for w in entries if w.winfo_ismapped()) == fields
         dialog.destroy()
-    if name in ("梦魇夜叉", "天罡星"):
+    if name in ("梦魇夜叉", "天地"):
         yacha = app.pages[name][1]
-        if name == "天罡星":
-            from mhxy.tiangang import Tiangang
-            assert Tiangang().glyphs["tian"].shape == (14, 13)
+        if name == "天地":
+            from mhxy.tiandi import Tiandi
+            assert Tiandi().glyphs["six"].shape == (16, 64)
+            assert [n for n,v in yacha.levels.items() if v.get()] == [4, 5, 6, 7]
         yacha.mark((10, 10, 400, 300), [(120, 100, 60, 16)])
         root.update()
         assert yacha.overlay.winfo_ismapped()
     app.show("首页")
-    if name in ("梦魇夜叉", "天罡星"):
+    if name in ("梦魇夜叉", "天地"):
         assert yacha.overlay is None
     root.update()
     if name == "摆摊":
