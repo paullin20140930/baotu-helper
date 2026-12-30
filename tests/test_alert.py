@@ -50,6 +50,7 @@ class AlertTests(unittest.TestCase):
             page = self.page
             page.events = Queue()
             page.overlay = page.target = None
+            page.clear_marks()
             page.mark = page.leave = page.show_image = Mock()
             page.status = page.preview = Mock()
             page.notify = Mock()

@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
+from .markers import Markers, bounds
 from .ocr import create_engine
 from .tiandi import Tiandi
 from .yacha import Alerts, Detector
@@ -119,6 +120,7 @@ class Yacha:
         if self.overlay:
             self.overlay.destroy()
         self.timer = self.stop_event = self.overlay = self.target = None
+        self.clear_marks()
         self.start.configure(text="开始监控")
         self.file.configure(state="normal")
         for option in getattr(self, "options", ()):
@@ -199,8 +201,8 @@ class Yacha:
             event = self.events.get_nowait()
         except Empty:
             event = None
-        if self.overlay and self.overlay.winfo_ismapped() and foreground() != self.target:
-            self.overlay.withdraw()
+        if self.area and region(self.target) != self.area:
+            self.clear_marks()
         if event:
             if event[0] == "error":
                 self.leave()
@@ -212,15 +214,29 @@ class Yacha:
                 self.notify(event[2])
                 return
             if event[0] == "idle" or region(self.target) != event[1]:
-                self.mark(None, [])
+                self.clear_marks()
                 self.status.configure(text="已暂停 · 切回绑定窗口后自动继续")
             else:
                 _, area, hits, elapsed, names = event
-                self.mark(area, hits, names)
+                self.area = area
+                self.markers.update(hits, names, monotonic())
                 self.status.configure(text=f"监控中 · {self.describe_hits(hits, names)} · 截取及识别 {elapsed*1000:.0f} ms")
                 self.preview.configure(text="已在游戏中标记名牌" if hits else f"正在寻找{self.mode}…")
                 self.notify(hits)
+        if self.area:
+            visible = self.markers.visible(monotonic())
+            if visible != self.drawn:
+                self.drawn = visible
+                self.mark(self.area, [v[0] for v in visible], [v[1] for v in visible],
+                          [v[2] for v in visible])
         self.timer = self.frame.after(15, self.poll)
+
+    def clear_marks(self):
+        self.area = None
+        self.drawn = []
+        self.markers = Markers()
+        if self.overlay:
+            self.overlay.withdraw()
 
     def describe_hits(self, hits, names):
         result = "、".join(dict.fromkeys(names)) or self.mode
@@ -228,14 +244,14 @@ class Yacha:
 
     def show_image(self, image, hits, names):
         draw = ImageDraw.Draw(image)
-        for x, y, w, h in hits:
-            draw.rectangle((x-4, y-4, x+w+4, y+h+4), outline="#ff3545", width=3)
+        for i, box in enumerate(hits):
+            draw.rectangle(bounds(box, names[i] if names else "", image.size), outline="#ff3545", width=3)
         image.thumbnail((self.frame.winfo_width()-50, max(100, self.frame.winfo_height()-165)))
         self.preview.image = ImageTk.PhotoImage(image, master=self.frame)
         self.preview.configure(image=self.preview.image, text="")
         self.status.configure(text=f"截图测试 · {self.describe_hits(hits, names)}")
 
-    def mark(self, area, hits, names=()):
+    def mark(self, area, hits, names=(), pulses=()):
         if not hits:
             if self.overlay:
                 self.overlay.withdraw()
@@ -257,9 +273,12 @@ class Yacha:
         self.overlay.geometry(f"{width}x{height}+{x0}+{y0}")
         self.canvas.delete("all")
         for i, (x, y, w, h) in enumerate(hits):
-            if names:
+            if names and names[i]:
                 self.canvas.create_text(x, y+h+7, text=names[i], anchor="nw",
                                         fill="#ff3545", font=("Microsoft YaHei UI", 11, "bold"))
-            self.canvas.create_rectangle(x-5, y-5, x+w+5, y+h+5, outline="#ff3545", width=3)
+            rect = bounds((x, y, w, h), names[i] if names else "", (width, height))
+            if pulses and pulses[i]:
+                self.canvas.create_rectangle(*rect, outline="white", width=7)
+            self.canvas.create_rectangle(*rect, outline="#ff3545", width=3)
         if not self.overlay.winfo_ismapped():
             self.overlay.deiconify()
