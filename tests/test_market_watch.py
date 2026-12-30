@@ -60,6 +60,8 @@ class MarketWatchTests(unittest.TestCase):
     @patch("mhxy.market.watch.s_down", side_effect=[True, True, False, True])
     def test_key_repeat_and_return_home(self, down, allowed, foreground):
         page = Market.__new__(Market)
+        page.typing_guard = Mock()
+        page.typing_guard.market_blocked.return_value = False
         page.active, page.busy, page.last_key = True, True, False
         page.root, page.watcher, page.describe = Mock(), Mock(), Mock()
         page.directory_path, page.box, page.program = self.folder, self.box, "game"

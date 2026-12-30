@@ -13,6 +13,7 @@ from PIL import ImageGrab, ImageTk
 
 from .batch import combine, render
 from . import watch
+from ..scan_key import TypingGuard
 from .session import additions, correct, thresholds
 from .report import summaries
 
@@ -171,6 +172,7 @@ class Market:
             self.status.set(f"无法监控，请重新选择目录：{exc}")
             return
         self.paused = False
+        self.typing_guard = TypingGuard()
         self.last_key = watch.s_down()
         self.describe()
         self.key_timer = self.root.after(20, self.check_key)
@@ -286,7 +288,8 @@ class Market:
         if not self.active or not self.watcher:
             return
         down = watch.s_down()
-        if down and not self.last_key and not self.root.grab_current():
+        pressed = down and not self.last_key
+        if not self.typing_guard.market_blocked(pressed) and pressed and not self.root.grab_current():
             program = watch.window_program()
             if program and watch.can_capture(program, None) and self.program in (None, program):
                 try:

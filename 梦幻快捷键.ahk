@@ -25,7 +25,38 @@ if !Managed && !DllCall("IsWindowVisible", "Ptr", StatusGui.Hwnd, "Int")
 ; 旧系统不支持透明效果时仍然保留状态显示。
 try WinSetTransparent(235, StatusGui.Hwnd)
 
+; 只记录最近输入时间，透传原键，不保存文字。
+TypingUntil := 0
+for bounds in [[8,8], [13,13], [32,32], [48,48], [53,57], [65,90], [96,105], [186,192], [219,222], [229,229]] {
+    loop bounds[2] - bounds[1] + 1
+        Hotkey("~*$vk" Format("{:02X}", bounds[1] + A_Index - 1), MarkTyping)
+}
+
+MarkTyping(*) {
+    global TypingUntil
+    TypingUntil := A_TickCount + 1000
+}
+
+TypingActive() {
+    global TypingUntil
+    if A_TickCount < TypingUntil
+        return true
+    info := Buffer(24 + 6 * A_PtrSize, 0)
+    NumPut("UInt", info.Size, info)
+    if !DllCall("GetGUIThreadInfo", "UInt", 0, "Ptr", info)
+        return false
+    if NumGet(info, 8 + 5 * A_PtrSize, "Ptr")
+        return true
+    focus := NumGet(info, 8 + A_PtrSize, "Ptr")
+    name := Buffer(256, 0)
+    return focus && DllCall("GetClassNameW", "Ptr", focus, "Ptr", name, "Int", 128)
+        && RegExMatch(StrGet(name, "UTF-16"), "i)^(Edit|RichEdit|Scintilla)")
+}
+
 if A_Args.Length && A_Args[1] = "--self-test" {
+    MarkTyping()
+    if !TypingActive()
+        ExitApp(4)
     ToggleHotkeys()
     if !A_IsSuspended || !InStr(StatusLabel.Text, "已关闭")
         ExitApp(2)
@@ -96,6 +127,12 @@ ToggleHotkeys() {
 ; 快捷键
 ; ====================
 
+#HotIf TypingActive()
+~1::MarkTyping()
+~2::MarkTyping()
+~3::MarkTyping()
+~4::MarkTyping()
+#HotIf
 1::OperateAll("!q")
 2::OperateAll("!d")
 3::JoinTeam()

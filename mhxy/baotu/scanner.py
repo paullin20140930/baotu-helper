@@ -12,7 +12,7 @@ from datetime import datetime
 
 from PIL import Image, ImageEnhance
 
-from ..scan_key import is_scan_key
+from ..scan_key import TypingGuard, is_scan_key
 from ..capture import capture_region, enable_dpi_awareness
 from ..ocr import create_engine
 from . import config
@@ -23,6 +23,7 @@ from .templates import TemplateStore
 
 class BaotuScanner:
     def __init__(self):
+        self.typing_guard = TypingGuard()
         print("正在初始化 OCR 引擎，请稍候...", flush=True)
         enable_dpi_awareness()
         from pynput import keyboard, mouse
@@ -418,6 +419,10 @@ class BaotuScanner:
 
     def on_press(self, key):
         if self.is_editing:
+            return
+        char = (getattr(key, "char", None) or "").lower()
+        command = is_scan_key(key) or char in set("eunpq") or key == self.keyboard.Key.space
+        if self.typing_guard.press(key, self.keyboard, command):
             return
         if key == self.keyboard.Key.space:
             self.skip_slot()

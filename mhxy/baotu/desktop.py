@@ -4,7 +4,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ..scan_key import is_scan_key
+from ..scan_key import TypingGuard, is_scan_key
 from ..desktop import BG, INK, JADE, MUTED, button, label
 from .locations import GOLDEN_LOCATIONS
 from .scanner import BaotuScanner
@@ -85,12 +85,16 @@ class Treasure:
         generation = self.generation
         keyboard = self.scanner.keyboard
         held = set()
+        guard = TypingGuard()
 
         def press(key):
             cmd = command_for(key, keyboard, self.hotkeys_running())
-            if cmd and cmd not in held:
+            if cmd in held:
+                return
+            blocked = guard.press(key, keyboard, cmd)
+            if cmd:
                 held.add(cmd)
-                if not self.editing and (not self.busy or cmd == "finish"):
+                if not blocked and not self.editing and (not self.busy or cmd == "finish"):
                     self.events.put(("key", generation, cmd))
 
         def release(key):
