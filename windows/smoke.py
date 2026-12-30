@@ -42,6 +42,18 @@ for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
             row.event_generate("<ButtonPress-1>", x=10, y=10)
             row.event_generate("<ButtonRelease-1>", x=10, y=10)
             assert bool(market.watcher) == expected
+        market.toggle_panel()
+        panel = market.panel
+        panel.names[0] = "吸血"
+        market.result = ([("sell", "吸血", 855555)], [], {})
+        market.update_panel()
+        root.update()
+        assert len(panel.cells) == 20 and panel.window.attributes("-topmost")
+        panel.cells[0].event_generate("<Enter>")
+        assert "855,555" in panel.detail.cget("text")
+        market.toggle_panel()
+        assert market.panel is None and market.watcher
+        market.result = None
         market.configure()
         root.update()
         for widget in app.pages[name][0].winfo_children():

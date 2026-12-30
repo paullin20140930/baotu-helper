@@ -1,0 +1,57 @@
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import Mock
+
+from PIL import Image
+
+from mhxy.market.batch import combine
+from mhxy.market.stall import StallPanel, prices, read_grid
+
+
+class StallTests(unittest.TestCase):
+    def test_raw_low_and_grouped_sellers(self):
+        scans = {"a": ([("sell", "吸血", 870000), ("sell", "吸血", 855555)], []),
+                 "b": ([("sell", "吸血", 858888)], []),
+                 "c": ([("sell", "吸血", 890000)], []),
+                 "d": ([("buy", "吸血", 600999)], [])}
+        short, _, detail = prices(combine(scans)[0], (5, 10, 3))["吸血"]
+        self.assertEqual(short, "85万")
+        self.assertIn("最低摆摊价  855,555（85.5555万）", detail)
+        self.assertIn("出售 3 人  85万×2", detail)
+        self.assertIn("最高求购  60.0999万", detail)
+
+    def test_missing_or_sparse(self):
+        quotes = prices([("buy", "合纵", 600000), ("sell", "夜战", 1488888)], (5, 10, 3))
+        self.assertEqual(quotes["合纵"][0], "收60万")
+        self.assertIn("最低摆摊价  暂无", quotes["合纵"][2])
+        self.assertEqual(quotes["夜战"][0], "148.8888万*")
+        panel = StallPanel.__new__(StallPanel)
+        panel.names = ["夜战", "合纵", "夜战", "冥思"] + [""]*16
+        panel.title, panel.detail = Mock(), Mock()
+        panel.cells = [Mock() for _ in range(20)]
+        panel.selected = None
+        panel.update(quotes, "测试")
+        panel.hover(2)
+        panel.detail.configure.assert_called_with(text=quotes["夜战"][2])
+        panel.hover(3)
+        panel.detail.configure.assert_called_with(text="冥思 · 暂无报价")
+        panel.hover(None)
+        self.assertIsNone(panel.selected)
+
+    def test_empty_cells_keep_position(self):
+        engine = Mock(side_effect=[([], None), ([["火吸收", .98]], None),
+                                   ([["吸血", .2]], None)] + [([], None)]*17)
+        grid = read_grid(Image.new("RGB", (250, 200)), engine)
+        self.assertEqual(grid, ["", "火属性吸收"] + [""]*18)
+        with self.assertRaises(ValueError):
+            read_grid(Image.new("RGB", (567, 338)), engine)
+
+    @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
+    def test_real_inventory(self):
+        with Image.open(Path(__file__).parent / "fixtures/stall/inventory.jpg") as image:
+            grid = read_grid(image.crop((287, 58, 542, 262)))
+        self.assertEqual(grid, ("进击法暴 落岩 鬼魂术 法术连击 吸血 "
+                                "落岩精通 落岩 吸血 强力 冥思 "
+                                "魔之心 隐身 火属性吸收 合纵 水攻精通 "
+                                "盾气 魔之心 水属性吸收 夜战 雷属性吸收").split())

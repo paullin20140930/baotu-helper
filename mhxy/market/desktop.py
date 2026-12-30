@@ -13,6 +13,7 @@ from PIL import ImageGrab, ImageTk
 
 from .batch import combine, render
 from . import watch
+from .stall import StallPanel, prices, read_grid
 from ..scan_key import TypingGuard
 from .session import additions, correct, thresholds
 from .report import summaries
@@ -27,6 +28,9 @@ def run_scan(paths, kind, events, known):
 
 
 class Market:
+    panel = None
+    reading_grid = False
+
     def __init__(self, root, embedded=False):
         self.root = root
         self.embedded = embedded
@@ -66,6 +70,8 @@ class Market:
         self.export.pack(side="right")
         controls = ttk.Frame(root)
         controls.pack(fill="x", padx=18, pady=(0, 10))
+        self.own = ttk.Button(controls, text="我的摊位", command=self.toggle_panel)
+        self.own.pack(side="right")
         self.info = tk.StringVar()
         ttk.Label(controls, textvariable=self.info, foreground="#08766e").pack(side="left", fill="x", expand=True)
         controls = ttk.Frame(root)
@@ -132,6 +138,9 @@ class Market:
 
     def describe(self):
         self.monitor.configure(text=("暂停监控" if self.watcher else "开始监控") + (" · Esc 1秒" if self.embedded else ""))
+        if self.panel:
+            self.info.set("我的摊位 · 大写 S 框选右侧 5 列 × 4 行物品格，不保存截图")
+            return
         self.folder.configure(text="更改目录" if self.directory_path else "选择目录")
         if not self.directory_path:
             self.info.set("第一步：选择保存目录，再切回游戏，开启 Caps Lock 后单按 S 框选。")
@@ -153,6 +162,8 @@ class Market:
         return True
 
     def stop_watch(self):
+        if self.panel:
+            self.toggle_panel()
         for token in (self.key_timer, self.watch_timer):
             if token is not None:
                 self.root.after_cancel(token)
@@ -213,11 +224,78 @@ class Market:
         self.describe()
         self.status.set("切回游戏，开启 Caps Lock 后单按 S，首次完成框选后绑定该程序。")
 
+    def toggle_panel(self):
+        if self.panel:
+            self.panel.window.destroy()
+            self.panel = None
+            self.own.configure(text="我的摊位")
+            self.status.set("已退出我的摊位，监控时 S 恢复采集他人报价")
+        else:
+            if not self.watcher:
+                self.begin_watch()
+            if not self.watcher:
+                return
+            self.panel = StallPanel(self.root, self.toggle_panel)
+            self.own.configure(text="退出我的摊位")
+            self.status.set("切回游戏，大写 S 框选物品格。悬停本助手的格子查看详情。")
+            self.update_panel()
+        self.describe()
+
+    def update_panel(self):
+        if self.panel:
+            entries = self.result[0] if self.result else []
+            title = "我的摊位 · 大写 S 框选 5 列 × 4 行"
+            if not entries:
+                title = "暂无行情 · 请先采集或点「手动扫描」"
+            self.panel.update(prices(entries, self.rules), title)
+
+    def scan_grid(self, image):
+        panel = self.panel
+        self.reading_grid = True
+        panel.names = [""] * 20
+        panel.update({}, "正在识别物品格…")
+        results = Queue()
+
+        def read():
+            try:
+                results.put((read_grid(image), None))
+            except Exception as exc:
+                results.put((None, str(exc)))
+
+        def finish():
+            if results.empty():
+                self.root.after(50, finish)
+                return
+            self.reading_grid = False
+            if panel is not self.panel:
+                return
+            names, error = results.get_nowait()
+            if error or not any(names):
+                panel.update({}, "未识别，请用大写 S 重新框选物品格")
+                self.status.set(error or "未识别到物品，请重新框选")
+                return
+            panel.names = names
+            self.update_panel()
+            self.status.set(f"我的摊位 · 已识别 {sum(bool(n) for n in names)} 格，悬停浮窗格子查价")
+
+        Thread(target=read, daemon=True).start()
+        self.root.after(50, finish)
+
     def select_region(self, program):
-        """Freeze before drawing the overlay. Only the selected pixels go to disk."""
+        """Freeze before drawing. Personal inventory stays in memory."""
+        panel = self.panel
+        if panel and self.reading_grid:
+            return
         user = ctypes.windll.user32
         left, top = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
-        frame = ImageGrab.grab(all_screens=True)
+        if panel:
+            panel.window.withdraw()
+            self.root.update_idletasks()
+        try:
+            frame = ImageGrab.grab(all_screens=True)
+        finally:
+            if panel:
+                panel.window.deiconify()
         overlay = tk.Toplevel(self.root)
         try:
             overlay.title("MHXY-Market-Selection")
@@ -230,7 +308,8 @@ class Market:
             canvas.create_image(0, 0, anchor="nw", image=photo)
             hint = canvas.create_text(25-left, 25-top, anchor="nw", fill="white",
                                       font=("Microsoft YaHei UI", 16, "bold"),
-                                      text="拖动框选摊位，松开保存。右键或 Esc 取消。")
+                                      text=("只框选右侧 5 列 × 4 行物品格，松开查价。右键或 Esc 取消。"
+                                            if panel else "拖动框选摊位，松开保存。右键或 Esc 取消。"))
             start, selected = [], []
             rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=3)
 
@@ -267,13 +346,16 @@ class Market:
         finally:
             if overlay.winfo_exists():
                 overlay.destroy()
-        if not selected or not self.active or not self.watcher:
+        if not selected or not self.active or not self.watcher or panel is not self.panel:
             return
         box = selected[0]
         if self.program != program:
             self.program, self.box = program, None
             self.remember()
             self.describe()
+        if panel:
+            self.scan_grid(frame.crop(box))
+            return
         folder, image = self.directory_path, frame.crop(box)
 
         def capture():
@@ -368,6 +450,7 @@ class Market:
     def recalculate(self):
         self.result = combine(self.scans)
         entries, warnings, self.sources = self.result
+        self.update_panel()
         self.rows = sorted(summaries(entries, *self.rules),
                            key=lambda row: not row[1].startswith(("建议", "考虑")))
         self.review.delete(*self.review.get_children())

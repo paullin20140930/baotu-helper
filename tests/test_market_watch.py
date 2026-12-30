@@ -130,4 +130,10 @@ class MarketWatchTests(unittest.TestCase):
         for cancel in ("<Escape>", "<Button-3>"):
             top.return_value.wait_window.side_effect = lambda: bindings[cancel](None)
             page.select_region("game")
+        page.panel, page.scan_grid = Mock(), Mock()
+        top.return_value.wait_window.side_effect = drag
+        page.select_region("game")
+        page.scan_grid.assert_called_once()
+        self.assertEqual(page.scan_grid.call_args.args[0].size, (200, 100))
+        self.assertTrue(page.capture_events.empty())
         self.assertEqual(list(self.folder.glob("*.png")), [path])
