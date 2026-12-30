@@ -50,7 +50,7 @@ MarkTyping(*) {
 
 TypingActive() {
     global TypingUntil, AfterFunction
-    if AfterFunction && RegExMatch(A_PriorKey, "^F[1-8]$")
+    if AfterFunction
         return false
     if A_TickCount < TypingUntil
         return true
