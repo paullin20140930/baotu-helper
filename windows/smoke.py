@@ -236,10 +236,7 @@ print("AutoHotkey self-test passed", flush=True)
 
 archive = Path("../../MHXY-Win7-x64.zip").resolve()
 
-with tempfile.TemporaryDirectory(
-    dir=".",
-    ignore_cleanup_errors=True
-) as tmp:
+with tempfile.TemporaryDirectory(dir=".") as tmp:
 
     parent = Path(tmp).resolve()
     base = parent / "MHXY"
