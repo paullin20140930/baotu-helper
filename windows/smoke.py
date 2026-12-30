@@ -1,5 +1,6 @@
 """Run from the extracted MHXY directory with its bundled python.exe."""
 import subprocess
+import time
 import tkinter as tk
 from tkinter import ttk
 from PIL import Image
@@ -21,6 +22,21 @@ for name in ("打图", "摆摊", "快捷键"):
         market.directory_path = Path("Samples").resolve()
         market.begin_watch()
         assert market.watcher is not None and market.key_timer is not None
+        def wait_for(condition):
+            deadline = time.monotonic() + 8
+            while not condition():
+                if time.monotonic() > deadline:
+                    raise AssertionError("Floating controls did not synchronize")
+                root.update()
+                time.sleep(.02)
+
+        wait_for(app.floating.market.winfo_ismapped)
+        assert app.floating.window.attributes("-topmost")
+        for expected in (False, True):
+            row = app.floating.market
+            row.event_generate("<ButtonPress-1>", x=10, y=10)
+            row.event_generate("<ButtonRelease-1>", x=10, y=10)
+            assert bool(market.watcher) == expected
         market.configure()
         root.update()
         for widget in app.pages[name][0].winfo_children():

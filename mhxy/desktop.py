@@ -5,6 +5,8 @@ import subprocess
 import tkinter as tk
 from tkinter import messagebox
 
+from .floating import Floating
+
 BG, INK, MUTED, JADE = "#f1f5f8", "#143447", "#496476", "#08766e"
 FONT = "Microsoft YaHei UI"
 BASE = Path(__file__).resolve().parents[1]
@@ -40,6 +42,7 @@ class Assistant:
         self.pages = {}
         self.active = None
         self.show("首页")
+        self.floating = Floating(self)
 
     def home(self, frame):
         area = tk.Frame(frame, bg=BG)
@@ -156,7 +159,7 @@ class Hotkeys:
     def switch(self):
         if self.proc is None:
             folder = BASE / "hotkeys"
-            self.proc = subprocess.Popen([str(folder / "AutoHotkey64.exe"), "SuiteHotkeys.ahk"], cwd=folder)
+            self.proc = subprocess.Popen([str(folder / "AutoHotkey64.exe"), "SuiteHotkeys.ahk", "--managed"], cwd=folder)
             self.poll()
         elif self.hwnd:
             ctypes.windll.user32.PostMessageW(ctypes.c_void_p(self.hwnd), 0x8001, 0, 0)

@@ -1,0 +1,85 @@
+"""Shared always-on-top controls for the Windows suite."""
+import ctypes
+import sys
+import tkinter as tk
+
+
+class Floating:
+    def __init__(self, app):
+        self.app = app
+        self.window = win = tk.Toplevel(app.root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#142a39", padx=3, pady=3)
+        win.geometry("-16+16")
+        self.hot = self.row(self.toggle_hot)
+        self.market = self.row(self.toggle_market)
+        self.last = None
+        self.refresh()
+
+    def row(self, action):
+        win = self.window
+        row = tk.Label(win, bg="#142a39", font=("Microsoft YaHei UI", 10, "bold"),
+                       width=25, pady=5, cursor="hand2")
+        def press(event):
+            self.origin = event.x_root, event.y_root, win.winfo_x(), win.winfo_y()
+            self.dragging = False
+
+        def move(event):
+            x, y, left, top = self.origin
+            dx, dy = event.x_root-x, event.y_root-y
+            if self.dragging or max(abs(dx), abs(dy)) >= 5:
+                self.dragging = True
+                win.geometry(f"+{left+dx}+{top+dy}")
+
+        def release(event):
+            move(event)
+            if not self.dragging:
+                action()
+
+        row.bind("<ButtonPress-1>", press)
+        row.bind("<B1-Motion>", move)
+        row.bind("<ButtonRelease-1>", release)
+        return row
+
+    def toggle_hot(self):
+        if self.app.hotkeys_running():
+            self.app.pages["快捷键"][1].switch()
+
+    def toggle_market(self):
+        if self.app.active == "摆摊" and not self.window.grab_current():
+            self.app.pages["摆摊"][1].toggle_watch()
+
+    def refresh(self):
+        app = self.app
+        hot = app.pages["快捷键"][1] if app.hotkeys_running() else None
+        market = app.pages["摆摊"][1] if app.active == "摆摊" else None
+        state = (hot.status.cget("text") if hot else None,
+                 bool(market.watcher) if market else None)
+        if state != self.last:
+            self.last = state
+            self.hot.pack_forget()
+            self.market.pack_forget()
+            if hot:
+                self.hot.configure(text=state[0] + "  ·  Esc", fg="#d7e3eb"
+                                   if not hot.hwnd else ("#65edb2" if "开启" in state[0] else "#ff9292"))
+                self.hot.pack()
+            if market:
+                self.market.configure(text=("摆摊监控已开启" if state[1] else "摆摊监控已暂停"),
+                                      fg="#65edb2" if state[1] else "#ff9292")
+                self.market.pack()
+            if hot or market:
+                if not self.window.winfo_ismapped():
+                    self.window.deiconify()
+                    self.window.update_idletasks()
+                    if sys.platform == "win32":
+                        # WS_EX_NOACTIVATE keeps the game focused while clicking.
+                        user = ctypes.windll.user32
+                        user.GetParent.restype = ctypes.c_void_p
+                        hwnd = ctypes.c_void_p(user.GetParent(ctypes.c_void_p(self.window.winfo_id())))
+                        style = user.GetWindowLongW(hwnd, -20)
+                        user.SetWindowLongW(hwnd, -20, style | 0x08000000)
+            else:
+                self.window.withdraw()
+        app.root.after(50, self.refresh)

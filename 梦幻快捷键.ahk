@@ -17,8 +17,10 @@ StatusLabel := StatusGui.AddText("w148 Center", "快捷键已开启  ·  Esc")
 UpdateHotkeyStatus()
 MonitorGetWorkArea(MonitorGetPrimary(), &WorkLeft, &WorkTop, &WorkRight, &WorkBottom)
 StatusX := Max(WorkLeft, WorkRight - Round(190 * A_ScreenDPI / 96))
-StatusGui.Show("NA AutoSize x" StatusX " y" (WorkTop + 16))
-if !DllCall("IsWindowVisible", "Ptr", StatusGui.Hwnd, "Int")
+Managed := A_Args.Length && A_Args[1] = "--managed"
+if !Managed
+    StatusGui.Show("NA AutoSize x" StatusX " y" (WorkTop + 16))
+if !Managed && !DllCall("IsWindowVisible", "Ptr", StatusGui.Hwnd, "Int")
     throw Error("快捷键浮窗未能显示")
 ; 旧系统不支持透明效果时仍然保留状态显示。
 try WinSetTransparent(235, StatusGui.Hwnd)
