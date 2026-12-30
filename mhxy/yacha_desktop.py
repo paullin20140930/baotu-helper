@@ -103,6 +103,8 @@ class Yacha:
         self.frame = frame
         self.timer = self.stop_event = self.overlay = None
         self.target = None
+        self.notice_until = 0
+        self.notice_text = ""
         bar = tk.Frame(frame, bg=BG)
         bar.pack(fill="x", padx=22, pady=16)
         self.start = button(bar, "开始监控", self.toggle)
@@ -147,6 +149,7 @@ class Yacha:
         if self.overlay:
             self.overlay.destroy()
         self.timer = self.stop_event = self.overlay = self.target = None
+        self.notice_until = 0
         self.clear_marks()
         self.start.configure(text="开始监控")
         self.file.configure(state="normal")
@@ -231,8 +234,8 @@ class Yacha:
         self.history = ([f"{stamp} {name}" for name in reversed(maps)] + self.history)[:3]
         self.recent.configure(text="夜叉公告 · " + "    |    ".join(self.history))
         if live:
-            expiry = monotonic() + 10
-            self.banners = (self.banners + [(expiry, name) for name in maps])[-3:]
+            self.notice_until = monotonic() + 30
+            self.notice_text = stamp[:5] + "  " + "、".join(dict.fromkeys(maps))
         if self.sound.get():
             self.play_sound()
 
@@ -274,20 +277,14 @@ class Yacha:
                 self.notify(hits)
         if self.area:
             visible = self.markers.visible(monotonic())
-            now = monotonic()
-            self.banners = [(end, name) for end, name in self.banners if end > now]
-            self.banner = ("夜叉刷新  ·  " + "、".join(name for _, name in self.banners)
-                           if self.banners else "")
-            if (visible, self.banner) != self.drawn:
-                self.drawn = (visible, self.banner)
+            if visible != self.drawn:
+                self.drawn = visible
                 self.mark(self.area, [v[0] for v in visible], [v[1] for v in visible],
                           [v[2] for v in visible])
         self.timer = self.frame.after(15, self.poll)
 
     def clear_marks(self):
         self.area = None
-        self.banner = ""
-        self.banners = []
         self.drawn = []
         self.markers = Markers()
         if self.overlay:
@@ -307,7 +304,7 @@ class Yacha:
         self.status.configure(text=f"截图测试 · {self.describe_hits(hits, names)}")
 
     def mark(self, area, hits, names=(), pulses=()):
-        if not hits and not self.banner:
+        if not hits:
             if self.overlay:
                 self.overlay.withdraw()
             return
@@ -327,12 +324,6 @@ class Yacha:
         x0, y0, width, height = area
         self.overlay.geometry(f"{width}x{height}+{x0}+{y0}")
         self.canvas.delete("all")
-        if self.banner:
-            text = self.canvas.create_text(width//2, 84, text=self.banner, fill="#ffea87",
-                                           font=("Microsoft YaHei UI", 17, "bold"))
-            a, b, c, d = self.canvas.bbox(text)
-            bg = self.canvas.create_rectangle(a-16, b-8, c+16, d+8, fill="#142a39", outline="#ffbd44")
-            self.canvas.tag_lower(bg, text)
         for i, (x, y, w, h) in enumerate(hits):
             rect = bounds((x, y, w, h), names[i] if names else "", (width, height))
             if names and names[i]:

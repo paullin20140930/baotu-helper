@@ -37,13 +37,16 @@ class Floating:
         win.geometry("-16+16")
         self.hot = self.row(self.toggle_hot)
         self.market = self.row(self.toggle_market)
+        self.yacha = self.row(None)
+        self.notice = self.row(None)
+        self.notice.configure(wraplength=190)
         self.last = None
         self.refresh()
 
     def row(self, action):
         win = self.window
         row = tk.Label(win, bg="#142a39", font=("Microsoft YaHei UI", 10, "bold"),
-                       width=25, pady=5, cursor="hand2")
+                       width=25, pady=5, cursor="hand2" if action else "fleur")
         def press(event):
             self.origin = event.x_root, event.y_root, win.winfo_x(), win.winfo_y()
             self.dragging = False
@@ -57,7 +60,7 @@ class Floating:
 
         def release(event):
             move(event)
-            if not self.dragging:
+            if not self.dragging and action:
                 action()
 
         row.bind("<ButtonPress-1>", press)
@@ -77,12 +80,18 @@ class Floating:
         app = self.app
         hot = app.pages["快捷键"][1] if app.hotkeys_running() else None
         market = app.pages["摆摊"][1] if app.active == "摆摊" else None
+        page = app.pages["梦魇夜叉"][1] if app.active == "梦魇夜叉" else None
+        monitoring = page and page.target is not None
+        status = ("夜叉监控中" if page.area else "夜叉等待游戏前台") if monitoring else None
+        notice = page.notice_text if monitoring and time.monotonic() < page.notice_until else None
         state = (hot.status.cget("text") if hot else None,
-                 bool(market.watcher) if market else None)
+                 bool(market.watcher) if market else None, status, notice)
         if state != self.last:
             self.last = state
             self.hot.pack_forget()
             self.market.pack_forget()
+            self.yacha.pack_forget()
+            self.notice.pack_forget()
             if hot:
                 self.hot.configure(text=state[0] + "  ·  Esc", fg="#d7e3eb"
                                    if not hot.hwnd else ("#65edb2" if "开启" in state[0] else "#ff9292"))
@@ -91,7 +100,13 @@ class Floating:
                 self.market.configure(text=("摆摊监控已开启" if state[1] else "摆摊监控已暂停") + "  ·  Esc 1 秒",
                                       fg="#65edb2" if state[1] else "#ff9292")
                 self.market.pack()
-            if hot or market:
+            if monitoring:
+                self.yacha.configure(text=status, fg="#65edb2" if page.area else "#d7e3eb")
+                self.yacha.pack()
+                if notice:
+                    self.notice.configure(text=notice, fg="#ffea87")
+                    self.notice.pack()
+            if hot or market or monitoring:
                 if not self.window.winfo_ismapped():
                     self.window.deiconify()
                     self.window.update_idletasks()

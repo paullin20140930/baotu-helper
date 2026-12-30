@@ -3,7 +3,7 @@ from pathlib import Path
 from queue import Queue
 from threading import Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -66,9 +66,12 @@ class NoticeTests(unittest.TestCase):
 
     def test_history_and_sound(self):
         page = Yacha.__new__(Yacha)
-        page.history, page.banners = [], []
+        page.history = []
         page.recent, page.play_sound, page.sound = Mock(), Mock(), Mock()
-        page.record_notice(["大唐境外", "花果山"], True)
+        with patch("mhxy.yacha_desktop.monotonic", return_value=100):
+            page.record_notice(["大唐境外", "花果山"], True)
+        self.assertEqual(page.notice_until, 130)
+        self.assertTrue(page.notice_text.endswith("大唐境外、花果山"))
         page.play_sound.assert_called_once()
         page.sound.get.return_value = False
         page.record_notice(["长寿郊外", "北俱芦洲"], True)
