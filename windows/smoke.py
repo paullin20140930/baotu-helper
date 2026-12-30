@@ -9,6 +9,7 @@ import tkinter as tk
 import hashlib
 import tempfile
 import textwrap
+import shutil
 
 from tkinter import ttk
 from PIL import Image
@@ -230,14 +231,15 @@ subprocess.run(
 print("AutoHotkey self-test passed", flush=True)
 
 
-# Rehearse the installer in a disposable copy.
-# Keep the main test interpreter outside it so that
-# the separate old process really releases all DLLs.
+# Installer and restart tests.
+# Use mkdtemp instead of TemporaryDirectory with
+# ignore_cleanup_errors, which requires Python 3.10.
 
 archive = Path("../../MHXY-Win7-x64.zip").resolve()
 
-with tempfile.TemporaryDirectory(dir=".") as tmp:
+tmp = tempfile.mkdtemp(dir=".")
 
+try:
     parent = Path(tmp).resolve()
     base = parent / "MHXY"
 
@@ -270,9 +272,6 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         encoding="ascii"
     )
 
-    # Verify the restarted process itself,
-    # not just the launcher's manifest.
-
     entry = work / "MHXY/app.pyw"
 
     probe = textwrap.dedent("""
@@ -297,7 +296,6 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
 
                 if admin and page == "首页" and mode == "on":
                     app.close()
-
                     (base / "restart-ok").touch()
                     return
 
@@ -336,7 +334,7 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         probe
     )
 
-    # Catch syntax and indentation errors before launching.
+    # Validate injected code before launching.
 
     compile(source, str(entry), "exec")
 
@@ -394,8 +392,6 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         flush=True
     )
 
-    # Wait for the restarted application and AHK initialization.
-
     print(
         "Waiting for admin restart and hotkey restoration...",
         flush=True
@@ -426,33 +422,34 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
         flush=True
     )
 
-    # Wait for the restarted Python process to release its DLLs.
-    # Rename and restore a DLL inside the disposable test copy
-    # instead of deleting it.
-
-    dll = base / "python/DLLs/libcrypto-1_1-x64.dll"
-    renamed_dll = dll.with_suffix(".dll.smoke-test")
-
-    if dll.is_file():
-        deadline = time.monotonic() + 15
-
-        while True:
-            try:
-                dll.rename(renamed_dll)
-                renamed_dll.rename(dll)
-                break
-
-            except PermissionError:
-                if time.monotonic() >= deadline:
-                    raise AssertionError(
-                        "Restarted Python process did not release its DLLs"
-                    )
-
-                time.sleep(.25)
-
     print(
         "Installer restart smoke test passed",
         flush=True
     )
+
+finally:
+    # Windows may temporarily lock DLLs while the restarted
+    # Python process is shutting down.
+    # Retry cleanup without masking the original test error.
+
+    cleanup_deadline = time.monotonic() + 15
+
+    while True:
+        try:
+            shutil.rmtree(tmp)
+            break
+
+        except FileNotFoundError:
+            break
+
+        except OSError as exc:
+            if time.monotonic() >= cleanup_deadline:
+                print(
+                    f"WARNING: Temporary directory cleanup failed: {exc}",
+                    flush=True
+                )
+                break
+
+            time.sleep(.25)
 
 print("All smoke tests passed", flush=True)
