@@ -8,6 +8,28 @@ from PIL import Image, ImageOps
 from .grid import locate
 
 
+# Standard names checked against https://xyq.yzz.cn/special/zhsjn/
+# Only substitute known OCR confusions when the resulting name is in the list.
+COMMON_SKILLS = set("""
+反击 反震 吸血 连击 飞行 夜战 隐身 感知 再生 冥思 驱鬼 毒 慧根 必杀 幸运
+神迹 招架 永恒 敏捷 强力 防御 偷袭 精神集中 鬼魂术 神佑复生
+雷属性吸收 土属性吸收 火属性吸收 水属性吸收 魔之心 法术连击 法术暴击 法术波动
+""".split())
+KNOWN = COMMON_SKILLS | {"高级" + skill for skill in COMMON_SKILLS} | set("""
+雷击 落岩 水攻 烈火 奔雷咒 泰山压顶 水漫金山 地狱烈火 否定信仰 迟钝 合纵
+盾气 遗志 进击必杀 进击法暴 法术抵抗 蓄势待发 雷击精通 落岩精通 水攻精通 烈火精通
+土如意丹 木如意丹 火如意丹 金如意丹 水如意丹 超级金柳露 净瓶玉露 超级净瓶玉露
+迅敏 连环 矫健 静岳 狂怒 撞击 灵光 擅咒 狙刺 任意高内丹
+""".split())
+CONFUSIONS = str.maketrans({"士": "土", "髙": "高", "級": "级", "屈": "属",
+                             "術": "术", "擊": "击", "復": "复"})
+
+
+def correct_name(value):
+    candidate = value.translate(CONFUSIONS)
+    return candidate if candidate in KNOWN else value
+
+
 @dataclass(frozen=True)
 class Text:
     x: float
@@ -114,14 +136,22 @@ def parse(image, result, engine, kind="auto", grid=None):
                     mismatch = "两次价格识别不一致"
                 else:
                     price, mismatch = other, None
-        if name and name.value == "士属性吸收":
-            name = Text(name.x, name.y, name.width, "土属性吸收", name.score)
-        if (mismatch or not name or not price or min(name.score, price.score) < .92
+        if name:
+            name = Text(name.x, name.y, name.width, correct_name(name.value), name.score)
+        min_score = .89 if name and name.value in KNOWN else .92
+        if (mismatch or not name or not price or name.score < min_score or price.score < .92
                 or not re.fullmatch(r"(?:[\u4e00-\u9fff]+|[1-9][0-9]{1,2}级珍珠)", name.value)
                 or name.width > (len(name.value) * 17 + 9) * scale
                 or int(price.value) <= 0):
             n, p = name.value if name else "", price.value if price else ""
-            msg = f"第{index}格 {n or '?'} {p or '?'}（{mismatch or '名称或价格不确定'}）"
+            if not mismatch:
+                if not name or not price:
+                    mismatch = "未读到名称" if not name else "未读到单价"
+                elif name.score < min_score or price.score < .92:
+                    mismatch = f"名称置信度 {name.score:.1%}，单价置信度 {price.score:.1%}"
+                else:
+                    mismatch = "请检查名称范围或单价格式"
+            msg = f"第{index}格 {n or '?'} {p or '?'}（{mismatch}）"
             x, y = label.x, label.y
             preview = image.crop((x-58*scale, y-40*scale, x+101*scale, y+13*scale)) if image else None
             warnings.append(Review(msg, kind, n, p, preview))

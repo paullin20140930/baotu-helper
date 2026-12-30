@@ -101,3 +101,68 @@ class ScreenshotTests(unittest.TestCase):
                 self.assertEqual(Counter(rows), Counter(
                     (kind, name, price) for price, names in prices.items() for name in names.split()))
                 self.assertEqual(len(issues), count)
+
+    def test_user_screenshots(self):
+        # Original files in repository root. Prices are full units, before grouping.
+        cases = {
+            "16E3": ("buy", {
+                300099: "超级金柳露", 450999: "超级净瓶玉露", 150999: "净瓶玉露",
+                405999: "摇钱树树苗", 170999: "80级珍珠 90级珍珠",
+                225999: "100级珍珠 110级珍珠", 312999: "120级珍珠"}),
+            "1AFA": ("buy", {
+                300999: "超级金柳露", 85555: "任意强化石", 225999: "100级珍珠 110级珍珠",
+                312999: "120级珍珠", 100999: "金如意丹", 249999: "木如意丹",
+                110999: "土如意丹", 160999: "水如意丹", 50099: "火如意丹"}),
+            "354A": ("sell", {
+                498888: "否定信仰", 728888: "神迹 隐身 精神集中 慧根 隐身 连击",
+                798888: "雷属性吸收 落岩精通 雷属性吸收",
+                838888: "敏捷 法术暴击 招架 驱鬼 驱鬼 法术连击 法术连击 敏捷 敏捷 感知"}),
+            "6783": ("sell", {
+                798888: "神迹 盾气 神迹 神迹 烈火精通 冥思 法术抵抗",
+                809999: "雷击精通 永恒 水攻 落岩精通", 835555: "防御 招架",
+                845555: "驱鬼 敏捷", 948888: "魔之心 法术波动 魔之心 魔之心 法术暴击"}),
+            "6DA9": ("sell", {
+                498888: "否定信仰 否定信仰 否定信仰 否定信仰", 728888: "反击 慧根 慧根 冥思",
+                798888: "蓄势待发 水属性吸收 雷属性吸收 遗志 蓄势待发 水属性吸收 进击必杀 落岩 毒 落岩",
+                838888: "法术连击 敏捷"}),
+            "AC52": ("sell", {1488000: "夜战 偷袭 必杀 吸血 " * 5}),
+            "B2A2": ("buy", {
+                620000: "法术暴击", 600000: "法术连击 法术波动 进击法暴 进击必杀 遗志 合纵",
+                420000: "盾气", 480000: "法术抵抗", 550000: "防御"}),
+            "CF54": ("sell", {799999: "盾气", 858888: "雷属性吸收 冥思 再生 慧根 强力 冥思 法术波动"}),
+            "D99E": ("sell", {
+                498888: "否定信仰 否定信仰", 728888: "精神集中 隐身 强力",
+                798888: "法术抵抗 蓄势待发 土属性吸收 土属性吸收 火属性吸收 土属性吸收 烈火精通",
+                838888: "法术波动 法术波动 法术波动 招架 反震 法术连击 反震 法术暴击"}),
+            "E553": ("buy", {1100000: "夜战", 1050000: "偷袭 必杀 吸血",
+                             600000: "遗志 进击必杀 进击法暴 合纵 蓄势待发 防御"}),
+        }
+        engine = create_engine()
+        for prefix, (kind, prices) in cases.items():
+            with self.subTest(prefix=prefix):
+                path, = Path(__file__).resolve().parents[1].glob("{" + prefix + "*.jpg")
+                rows, issues = scan(path, engine)
+                self.assertEqual(Counter(rows), Counter(
+                    (kind, name, price) for price, names in prices.items() for name in names.split()))
+                if prefix == "16E3":
+                    issue, = issues
+                    self.assertEqual(issue.fields, ("求购", "", "320999"))
+                    self.assertIsNotNone(issue.preview)
+                else:
+                    self.assertFalse(issues)
+
+
+class SkillTests(unittest.TestCase):
+    def test_correction_preserves_tier_and_price_checks(self):
+        from mhxy.market.scan import correct_name
+        self.assertEqual(correct_name("髙级士属性吸收"), "高级土属性吸收")
+        self.assertEqual(correct_name("士属性吸收"), "土属性吸收")
+        self.assertEqual(correct_name("士兵"), "士兵")
+        self.assertEqual(correct_name("属性吸收"), "属性吸收")
+        for amount in ("798888", "760000"):
+            words = [box(58, 45, "士属性吸收", .90), box(58, 70, "单价"), box(97, 70, amount)]
+            self.assertEqual(parse(None, words, None, "sell"), ([("sell", "土属性吸收", int(amount))], []))
+            words[-1] = box(97, 70, amount, .80)
+            rows, issues = parse(None, words, None, "sell")
+            self.assertFalse(rows)
+            self.assertIn("单价置信度", issues[0])
