@@ -10,6 +10,7 @@ import hashlib
 import tempfile
 import textwrap
 import shutil
+import re
 
 from tkinter import ttk
 from PIL import Image
@@ -20,6 +21,8 @@ from mhxy.market.scan import scan
 from mhxy.baotu.scanner import BaotuScanner
 from mhxy import update
 
+
+# Desktop page tests
 
 with wave.open("mhxy/alert.wav", "rb") as sound:
     assert sound.getnframes() > 0 and sound.getsampwidth() == 2
@@ -72,8 +75,14 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
 
         for expected in (False, True):
             row = app.floating.market
-            row.event_generate("<ButtonPress-1>", x=10, y=10)
-            row.event_generate("<ButtonRelease-1>", x=10, y=10)
+
+            row.event_generate(
+                "<ButtonPress-1>", x=10, y=10
+            )
+
+            row.event_generate(
+                "<ButtonRelease-1>", x=10, y=10
+            )
 
             assert bool(market.watcher) == expected
 
@@ -211,6 +220,8 @@ for pattern, expected in [
             ascii((sample.name, expected, rows[:3], issues[:3]))
         )
 
+print("OCR tests passed", flush=True)
+
 
 # Dependency and AutoHotkey tests
 
@@ -232,8 +243,7 @@ print("AutoHotkey self-test passed", flush=True)
 
 
 # Installer and restart tests.
-# Use mkdtemp instead of TemporaryDirectory with
-# ignore_cleanup_errors, which requires Python 3.10.
+# Use mkdtemp for compatibility with older Python versions.
 
 archive = Path("../../MHXY-Win7-x64.zip").resolve()
 
@@ -325,18 +335,65 @@ try:
 
     source = entry.read_text(encoding="utf8")
 
-    assert source.count("root.mainloop()") == 1, (
-        "Unexpected app.pyw entry point"
+    # Match the complete mainloop line, including indentation.
+    # Preserve the surrounding try/except block.
+
+    pattern = r"^([ \t]*)root\.mainloop\(\)[ \t]*$"
+
+    matches = list(
+        re.finditer(pattern, source, flags=re.MULTILINE)
     )
 
-    source = source.replace(
-        "root.mainloop()",
-        probe
+    assert len(matches) == 1, (
+        f"Expected exactly one root.mainloop() line, "
+        f"found {len(matches)}"
     )
 
-    # Validate injected code before launching.
+    match = matches[0]
+    indentation = match.group(1)
 
-    compile(source, str(entry), "exec")
+    replacement = textwrap.indent(
+        probe,
+        indentation
+    )
+
+    source = (
+        source[:match.start()]
+        + replacement
+        + source[match.end():]
+    )
+
+    print(
+        f"Restart probe indentation: {indentation!r}",
+        flush=True
+    )
+
+    # Validate the generated entry point before writing it.
+
+    try:
+        compile(source, str(entry), "exec")
+
+    except SyntaxError as exc:
+        lines = source.splitlines()
+        line_number = exc.lineno or 1
+
+        start = max(0, line_number - 6)
+        end = min(len(lines), line_number + 5)
+
+        print(
+            "Generated app.pyw syntax error:",
+            flush=True
+        )
+
+        for index in range(start, end):
+            marker = ">>" if index + 1 == line_number else "  "
+
+            print(
+                f"{marker} {index + 1:4}: {lines[index]!r}",
+                flush=True
+            )
+
+        raise
 
     entry.write_text(
         source,
@@ -428,9 +485,8 @@ try:
     )
 
 finally:
-    # Windows may temporarily lock DLLs while the restarted
-    # Python process is shutting down.
-    # Retry cleanup without masking the original test error.
+    # Retry cleanup while Windows releases loaded DLLs.
+    # Do not mask the original test exception.
 
     cleanup_deadline = time.monotonic() + 15
 
