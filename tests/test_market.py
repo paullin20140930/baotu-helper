@@ -103,7 +103,7 @@ class ScreenshotTests(unittest.TestCase):
                 self.assertEqual(len(issues), count)
 
     def test_user_screenshots(self):
-        # Original files in repository root. Prices are full units, before grouping.
+        # Prices are full units, before grouping.
         cases = {
             "16E3": ("buy", {
                 300099: "超级金柳露", 450999: "超级净瓶玉露", 150999: "净瓶玉露",
@@ -140,7 +140,8 @@ class ScreenshotTests(unittest.TestCase):
         engine = create_engine()
         for prefix, (kind, prices) in cases.items():
             with self.subTest(prefix=prefix):
-                path, = Path(__file__).resolve().parents[1].glob("{" + prefix + "*.jpg")
+                folder = Path(__file__).parent / "fixtures/market_regression" / kind
+                path, = folder.glob("{" + prefix + "*.jpg")
                 rows, issues = scan(path, engine)
                 self.assertEqual(Counter(rows), Counter(
                     (kind, name, price) for price, names in prices.items() for name in names.split()))
