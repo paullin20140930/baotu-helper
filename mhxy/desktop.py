@@ -168,7 +168,7 @@ class Hotkeys:
         self.status = label(panel, "快捷键未启动", 18, INK, "bold")
         self.status.pack(anchor="w")
         label(panel, "返回首页后快捷键仍生效，可同时打图。聊天或输入价格前请按 Esc 暂停。", 10, MUTED).pack(anchor="w", pady=10)
-        for key, text in [("1 / 2", "人物和宠物依次执行 Alt + Q / Alt + D，轮换四个窗口"),
+        for key, text in [("1 / 2", "Alt+Q / Alt+D 四轮后切窗，2 会在另一个梦幻窗口再发一次 Alt+D"),
                           ("3", "每个角色先 Alt+Y 切换屏蔽，再 Alt+T 组队，左键选队长"), ("4", "移动到第一个对话选项"),
                           ("Esc", "暂停或恢复快捷键，右上角浮窗同步显示")]:
             line = tk.Frame(panel, bg="white")

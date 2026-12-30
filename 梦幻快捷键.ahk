@@ -88,6 +88,10 @@ TextFocused() {
 }
 
 if A_Args.Length && A_Args[1] = "--self-test" {
+    if !IsOtherGame(100, 200, "梦幻西游 ONLINE - 角色")
+        ExitApp(11)
+    if IsOtherGame(100, 100, "梦幻西游 ONLINE") || IsOtherGame(100, 200, "记事本")
+        ExitApp(12)
     MarkTyping()
     if !TypingActive()
         ExitApp(4)
@@ -271,6 +275,30 @@ EndOperation() {
 ; 人物 + 宠物操作
 ; ====================
 
+IsOtherGame(previous, target, title) {
+    return target && target != previous && RegExMatch(title, "i)^梦幻西游\s*ONLINE(?:$|[\s（(-])")
+}
+
+DefendAfterSwitch(previous) {
+    Loop 40 {
+        Sleep(25)
+        if ShouldStop()
+            return
+        target := WinExist("A")
+        if !target || target = previous
+            continue
+        Sleep(100)
+        if ShouldStop() || !WinActive("ahk_id " target)
+            return
+        try {
+            if IsOtherGame(previous, target, WinGetTitle(target)) && !TextFocused()
+                && !ShouldStop() && WinActive("ahk_id " target)
+                Send("!d")
+        }
+        return
+    }
+}
+
 OperateAll(key) {
     if !BeginOperation("battle")
         return
@@ -295,6 +323,12 @@ OperateAll(key) {
             Send("^{Tab}")
             Sleep(150)
         }
+        if ShouldStop()
+            return
+        previous := WinExist("A")
+        Send("!{Tab}")
+        if key = "!d" && previous
+            DefendAfterSwitch(previous)
     } finally {
         EndOperation()
     }
