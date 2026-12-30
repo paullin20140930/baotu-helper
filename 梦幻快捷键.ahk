@@ -4,6 +4,8 @@
 CoordMode("Mouse", "Client")
 
 RunningMode := ""
+SoloWindow := 0
+SoloStep := 0
 CancelRequested := false
 TypingUntil := 0
 TypingWindow := 0
@@ -32,6 +34,7 @@ loop 8
     Hotkey("~*$F" A_Index, FunctionPressed)
 
 FunctionPressed(*) {
+    SoloInput(1)
     ClearRecentInput()
 }
 
@@ -47,6 +50,8 @@ IsGameAltKey(hotkey, alt) {
 MarkTyping(hotkey := "", *) {
     global TypingUntil, TypingWindow
     if IsGameAltKey(hotkey, GetKeyState("Alt")) {
+        if hotkey = 0x44 || hotkey = 0x51
+            SoloInput(hotkey)
         ClearRecentInput()
         return
     }
@@ -96,6 +101,12 @@ TextFocused() {
 }
 
 if A_Args.Length && A_Args[1] = "--self-test" {
+    for pet in [0x44, 0x51] {
+        if NextSoloStep(0, pet) != 0 || NextSoloStep(NextSoloStep(0, 1), pet) != pet
+            ExitApp(14)
+    }
+    if NextSoloStep(1, 0x54) != 1 || NextSoloStep(1, 1) != 1
+        ExitApp(15)
     for code in [0x44, 0x51, 0x54] {
         if !IsGameAltKey(code, true) || IsGameAltKey(code, false)
             ExitApp(13)
@@ -246,6 +257,9 @@ CancelOperation(button) {
     if RunningMode = ""
         return
 
+    global SoloWindow
+    if button = "left" && SoloWindow && WinActive("ahk_id " SoloWindow)
+        return
     ; 组队时允许正常点击左键
     if RunningMode = "team" && button = "left"
         return
@@ -291,7 +305,44 @@ IsOtherGame(previous, target, title) {
     return target && target != previous && RegExMatch(title, "i)^梦幻西游\s*ONLINE(?:$|[\s（(-])")
 }
 
-DefendAfterSwitch(previous) {
+NextSoloStep(step, key) {
+    if step = 0 && key = 1
+        return 1
+    if step = 1 && (key = 0x44 || key = 0x51)
+        return key
+    return step
+}
+
+SoloInput(key) {
+    global SoloWindow, SoloStep
+    if SoloWindow && WinActive("ahk_id " SoloWindow) && !ShouldStop() && !TextFocused()
+        SoloStep := NextSoloStep(SoloStep, key)
+}
+
+WaitForSolo(previous, target) {
+    global SoloWindow, SoloStep
+    SoloStep := 0
+    SoloWindow := target
+    try {
+        Loop 1200 {
+            Sleep(25)
+            if ShouldStop() || !WinActive("ahk_id " target) || TextFocused()
+                return
+            if SoloStep <= 1 || GetKeyState("Alt", "P") || GetKeyState(Chr(SoloStep), "P")
+                continue
+            Sleep(100)
+            if !ShouldStop() && WinActive("ahk_id " target) && !TextFocused()
+                && IsOtherGame(target, previous, WinGetTitle(previous))
+                WinActivate("ahk_id " previous)
+            return
+        }
+    } finally {
+        SoloWindow := 0
+        SoloStep := 0
+    }
+}
+
+AfterSwitch(previous, manual) {
     Loop 40 {
         Sleep(25)
         if ShouldStop()
@@ -300,6 +351,11 @@ DefendAfterSwitch(previous) {
         if !target || target = previous
             continue
         try {
+            if manual {
+                if IsOtherGame(previous, target, WinGetTitle(target)) && !TextFocused()
+                    WaitForSolo(previous, target)
+                return
+            }
             Loop 2 {
                 Sleep(100)
                 if ShouldStop() || !WinActive("ahk_id " target) || TextFocused()
@@ -344,8 +400,8 @@ OperateAll(key) {
             return
         previous := WinExist("A")
         Send("!{Tab}")
-        if key = "!d" && previous
-            DefendAfterSwitch(previous)
+        if previous
+            AfterSwitch(previous, key = "!q")
     } finally {
         EndOperation()
     }
