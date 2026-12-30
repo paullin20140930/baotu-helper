@@ -22,6 +22,71 @@ from .session import additions, correct, thresholds
 from .report import summaries
 
 
+
+
+def select_area(root, prompt, panel=None):
+    user = ctypes.windll.user32
+    left, top = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
+    if panel:
+        panel.window.withdraw()
+        root.update_idletasks()
+    try:
+        frame = ImageGrab.grab(all_screens=True)
+    finally:
+        if panel:
+            panel.window.deiconify()
+    overlay = tk.Toplevel(root)
+    try:
+        overlay.title("MHXY-Market-Selection")
+        overlay.overrideredirect(True)
+        overlay.geometry(f"{frame.width}x{frame.height}+{left}+{top}")
+        overlay.attributes("-topmost", True)
+        canvas = tk.Canvas(overlay, cursor="crosshair", highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        photo = ImageTk.PhotoImage(frame, master=overlay)
+        canvas.create_image(0, 0, anchor="nw", image=photo)
+        hint = canvas.create_text(25-left, 25-top, anchor="nw", fill="white",
+                                  font=("Microsoft YaHei UI", 16, "bold"),
+                                  text=prompt)
+        start, selected = [], []
+        rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=3)
+
+        def press(event):
+            start[:] = [event.x, event.y]
+            canvas.itemconfigure(hint, state="hidden")
+            canvas.itemconfigure(rect, outline="#00ffbf")
+
+        def drag(event):
+            if start:
+                canvas.coords(rect, *start, event.x, event.y)
+
+        def finish(event):
+            if not start:
+                return
+            x, y = start
+            box = watch.selection(x, y, event.x, event.y, frame.size)
+            if box:
+                selected.append(box)
+                overlay.destroy()
+            else:
+                canvas.itemconfigure(rect, outline="red")
+                canvas.itemconfigure(hint, state="normal", text="选区太小，请重新拖动或右键取消。")
+
+        canvas.bind("<ButtonPress-1>", press)
+        canvas.bind("<B1-Motion>", drag)
+        canvas.bind("<ButtonRelease-1>", finish)
+        overlay.bind("<Button-3>", lambda _: overlay.destroy())
+        overlay.bind("<Escape>", lambda _: overlay.destroy())
+        overlay.wait_visibility()
+        overlay.grab_set()
+        overlay.focus_force()
+        overlay.wait_window()
+    finally:
+        if overlay.winfo_exists():
+            overlay.destroy()
+    return (frame, selected[0]) if selected else (None, None)
+
+
 def run_scan(paths, kind, events, known):
     try:
         data = additions(paths, kind, known, lambda msg: events.put(("progress", msg)))
@@ -323,69 +388,11 @@ class Market:
         panel = self.panel
         if panel and self.reading_grid:
             return
-        user = ctypes.windll.user32
-        left, top = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
-        if panel:
-            panel.window.withdraw()
-            self.root.update_idletasks()
-        try:
-            frame = ImageGrab.grab(all_screens=True)
-        finally:
-            if panel:
-                panel.window.deiconify()
-        overlay = tk.Toplevel(self.root)
-        try:
-            overlay.title("MHXY-Market-Selection")
-            overlay.overrideredirect(True)
-            overlay.geometry(f"{frame.width}x{frame.height}+{left}+{top}")
-            overlay.attributes("-topmost", True)
-            canvas = tk.Canvas(overlay, cursor="crosshair", highlightthickness=0)
-            canvas.pack(fill="both", expand=True)
-            photo = ImageTk.PhotoImage(frame, master=overlay)
-            canvas.create_image(0, 0, anchor="nw", image=photo)
-            hint = canvas.create_text(25-left, 25-top, anchor="nw", fill="white",
-                                      font=("Microsoft YaHei UI", 16, "bold"),
-                                      text=("只框选整个摊位窗口或物品格，松开查价。右键或 Esc 取消。"
-                                            if panel else "拖动框选摊位，松开保存。右键或 Esc 取消。"))
-            start, selected = [], []
-            rect = canvas.create_rectangle(0, 0, 0, 0, outline="#00ffbf", width=3)
-
-            def press(event):
-                start[:] = [event.x, event.y]
-                canvas.itemconfigure(hint, state="hidden")
-                canvas.itemconfigure(rect, outline="#00ffbf")
-
-            def drag(event):
-                if start:
-                    canvas.coords(rect, *start, event.x, event.y)
-
-            def finish(event):
-                if not start:
-                    return
-                x, y = start
-                box = watch.selection(x, y, event.x, event.y, frame.size)
-                if box:
-                    selected.append(box)
-                    overlay.destroy()
-                else:
-                    canvas.itemconfigure(rect, outline="red")
-                    canvas.itemconfigure(hint, state="normal", text="选区太小，请重新拖动或右键取消。")
-
-            canvas.bind("<ButtonPress-1>", press)
-            canvas.bind("<B1-Motion>", drag)
-            canvas.bind("<ButtonRelease-1>", finish)
-            overlay.bind("<Button-3>", lambda _: overlay.destroy())
-            overlay.bind("<Escape>", lambda _: overlay.destroy())
-            overlay.wait_visibility()
-            overlay.grab_set()
-            overlay.focus_force()
-            overlay.wait_window()
-        finally:
-            if overlay.winfo_exists():
-                overlay.destroy()
-        if not selected or not self.active or not self.watcher or panel is not self.panel:
+        prompt = ("只框选整个摊位窗口或物品格，松开查价。右键或 Esc 取消。"
+                  if panel else "拖动框选摊位，松开保存。右键或 Esc 取消。")
+        frame, box = select_area(self.root, prompt, panel)
+        if not box or not self.active or not self.watcher or panel is not self.panel:
             return
-        box = selected[0]
         if self.program != program:
             self.program, self.box = program, None
             self.remember()

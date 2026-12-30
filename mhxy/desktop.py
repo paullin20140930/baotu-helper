@@ -60,6 +60,7 @@ class Assistant:
         for i, (title, symbol, description, action, color) in enumerate([
             ("打图", "图", "扫描藏宝图提示\n按地图整理包裹位置", "进入分图", "#126e69"),
             ("摆摊", "价", "批量读取摊位截图\n对比摆摊价与求购价", "打开比价", "#265d94"),
+            ("装备", "装", "录入角色装备\n对比多套换装属性", "换装对比", "#47638d"),
             ("天地", "星", "天罡与地煞提醒\n红框与响铃", "查找天地", "#944531"),
             ("梦魇夜叉", "夜", "识别场景黄字\n标记位置并响铃", "查找夜叉", "#704586"),
             ("快捷键", "键", "管理战斗和组队按键\n在游戏中查看开关状态", "管理快捷键", "#80562e"),
@@ -68,13 +69,15 @@ class Assistant:
             card = tk.Frame(row, bg="white", highlightthickness=1, highlightbackground="#d7e3eb")
             card.grid(row=0, column=i, sticky="nsew", padx=4)
             tk.Frame(card, bg=color, height=4).pack(fill="x")
-            inner = tk.Frame(card, bg="white", padx=12, pady=22)
+            inner = tk.Frame(card, bg="white", padx=6, pady=22)
             inner.pack(fill="both", expand=True)
             tk.Label(inner, text=symbol, bg=color, fg="white", font=(FONT, 17, "bold"),
                      width=3, pady=4).pack(anchor="w")
             label(inner, title, 16, INK, "bold").pack(anchor="w", pady=(14, 6))
             label(inner, description, 10, MUTED, justify="left").pack(anchor="w")
-            button(inner, action + "  ›", lambda name=title: self.show(name), color).pack(fill="x", pady=(22, 0))
+            open_page = button(inner, action + "  ›", lambda name=title: self.show(name), color)
+            open_page.configure(padx=3)
+            open_page.pack(fill="x", pady=(22, 0))
         label(area, "返回首页会暂停打图、摆摊和怪物监控，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
 
         self.updates = Updates(self, BASE, area)
@@ -101,6 +104,9 @@ class Assistant:
                 elif name == "打图":
                     from .baotu.desktop import Treasure
                     page = Treasure(frame, self.hotkeys_running)
+                elif name == "装备":
+                    from .gear_ui import GearPage
+                    page = GearPage(frame)
                 elif name == "摆摊":
                     from .market.desktop import Market
                     page = Market(frame, embedded=True)
