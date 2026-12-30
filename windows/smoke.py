@@ -87,6 +87,10 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
         yacha.mark((10, 10, 400, 300), [(120, 100, 60, 16)])
         root.update()
         assert yacha.overlay.winfo_ismapped()
+    if name == "梦魇夜叉":
+        app.nav.tabs["装备"][0].event_generate("<ButtonRelease-1>", x=4, y=4)
+        root.update()
+        assert app.active == app.nav.current == "装备" and yacha.overlay is None
     app.show("首页")
     if name == "装备":
         assert not gear.active and gear.timer is None

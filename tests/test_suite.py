@@ -43,7 +43,7 @@ class SuiteTests(unittest.TestCase):
         hotkeys = Hotkeys.__new__(Hotkeys)
         hotkeys.proc = Mock()
         hotkeys.stop = Mock()
-        app.root, app.back, app.caption = Mock(), Mock(), Mock()
+        app.root, app.nav = Mock(), Mock()
         treasure = Mock(busy=False, editing=False, scanner=None)
         app.pages = {"快捷键": (Mock(), hotkeys), "首页": (Mock(), None),
                      "打图": (Mock(), treasure)}
@@ -55,6 +55,26 @@ class SuiteTests(unittest.TestCase):
         app.close()
         hotkeys.stop.assert_called_once()
         app.root.destroy.assert_called_once()
+
+    def test_direct_navigation_preserves_current_page_if_blocked(self):
+        app = Assistant.__new__(Assistant)
+        app.nav = Mock()
+        old, new = Mock(), Mock()
+        app.pages = {"梦魇夜叉": (Mock(), old), "装备": (Mock(), new)}
+        app.active = "梦魇夜叉"
+        app.show("梦魇夜叉")
+        old.leave.assert_not_called()
+        old.leave.return_value = False
+        app.show("装备")
+        self.assertEqual(app.active, "梦魇夜叉")
+        app.nav.select.assert_not_called()
+        new.enter.assert_not_called()
+        old.leave.return_value = True
+        app.show("装备")
+        app.nav.select.assert_called_once_with("装备")
+        app.pages["梦魇夜叉"][0].pack_forget.assert_called_once()
+        new.enter.assert_called_once()
+        self.assertEqual(app.active, "装备")
 
     def test_macro_cannot_finish_scan(self):
         keyboard = SimpleNamespace(Key=SimpleNamespace(esc=object(), space=object()))
@@ -68,7 +88,7 @@ class SuiteTests(unittest.TestCase):
         app = Assistant.__new__(Assistant)
         home, market = Mock(), Mock()
         app.pages = {"首页": (home, None), "摆摊": (market, object())}
-        app.caption, app.back = Mock(), Mock()
+        app.nav = Mock()
         app.active = "首页"
         app.show("摆摊")
         app.show("首页")

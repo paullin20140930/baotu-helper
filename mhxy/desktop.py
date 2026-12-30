@@ -7,6 +7,7 @@ from tkinter import messagebox
 
 from .floating import Floating
 from .game import GameControls
+from .navigation import FEATURES, FeatureCard, Navigation
 from .update_ui import Updates
 
 BG, INK, MUTED, JADE = "#f1f5f8", "#143447", "#496476", "#08766e"
@@ -33,12 +34,7 @@ class Assistant:
         root.minsize(820, 510)
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        nav = tk.Frame(root, bg=INK, padx=22, pady=11)
-        nav.pack(fill="x")
-        label(nav, "梦幻助手", 16, "white", "bold").pack(side="left")
-        self.caption = label(nav, "功能中心", 11, "#b4d3df")
-        self.caption.pack(side="left", padx=20)
-        self.back = button(nav, "‹  返回首页", lambda: self.show("首页"), "#315267")
+        self.nav = Navigation(root, self.show)
         self.body = tk.Frame(root, bg=BG)
         self.body.pack(fill="both", expand=True)
         self.pages = {}
@@ -48,39 +44,50 @@ class Assistant:
 
     def home(self, frame):
         area = tk.Frame(frame, bg=BG)
-        area.pack(expand=True, fill="x", padx=16)
-        header = tk.Frame(area, bg=BG)
-        header.pack(fill="x", pady=(0, 10))
-        label(header, "选择一项功能", 21, INK, "bold").pack(side="left")
-        status = label(area, "", 10, MUTED)
-        status.pack(anchor="w", pady=(0, 8))
-        self.game = GameControls(header, status, button)
-        row = tk.Frame(area, bg=BG)
-        row.pack(fill="x")
-        for i, (title, symbol, description, action, color) in enumerate([
-            ("打图", "图", "扫描藏宝图提示\n按地图整理包裹位置", "进入分图", "#126e69"),
-            ("摆摊", "价", "批量读取摊位截图\n对比摆摊价与求购价", "打开比价", "#265d94"),
-            ("装备", "装", "录入角色装备\n对比多套换装属性", "换装对比", "#47638d"),
-            ("天地", "星", "天罡与地煞提醒\n红框与响铃", "查找天地", "#944531"),
-            ("梦魇夜叉", "夜", "识别场景黄字\n标记位置并响铃", "查找夜叉", "#704586"),
-            ("快捷键", "键", "管理战斗和组队按键\n在游戏中查看开关状态", "管理快捷键", "#80562e"),
-        ]):
-            row.columnconfigure(i, weight=1, uniform="cards")
-            card = tk.Frame(row, bg="white", highlightthickness=1, highlightbackground="#d7e3eb")
-            card.grid(row=0, column=i, sticky="nsew", padx=4)
-            tk.Frame(card, bg=color, height=4).pack(fill="x")
-            inner = tk.Frame(card, bg="white", padx=6, pady=22)
-            inner.pack(fill="both", expand=True)
-            tk.Label(inner, text=symbol, bg=color, fg="white", font=(FONT, 17, "bold"),
-                     width=3, pady=4).pack(anchor="w")
-            label(inner, title, 16, INK, "bold").pack(anchor="w", pady=(14, 6))
-            label(inner, description, 10, MUTED, justify="left").pack(anchor="w")
-            open_page = button(inner, action + "  ›", lambda name=title: self.show(name), color)
-            open_page.configure(padx=3)
-            open_page.pack(fill="x", pady=(22, 0))
-        label(area, "返回首页会暂停打图、摆摊和怪物监控，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
+        area.pack(fill="both", expand=True, padx=20, pady=14)
+        header = tk.Frame(area, bg="white", padx=14, pady=10,
+                          highlightthickness=1, highlightbackground="#d9e4ed")
+        header.pack(fill="x")
+        info = tk.Frame(header, bg="white")
+        label(info, "游戏启动", 13, INK, "bold").pack(anchor="w")
+        status = label(info, "", 10, MUTED, justify="left")
+        status.pack(anchor="w")
+        controls = tk.Frame(header, bg="white")
+        controls.pack(side="right")
+        self.game = GameControls(controls, status, button)
+        info.pack(side="left", fill="x", expand=True)
+        label(area, "常用功能", 13, INK, "bold").pack(anchor="w", pady=(12, 3))
+        footer = tk.Frame(area, bg=BG)
+        footer.pack(side="bottom", fill="x")
+        self.updates = Updates(self, BASE, footer)
+        label(area, "切换功能会停止当前页的监控，已启动的快捷键会继续运行。", 10, MUTED
+              ).pack(side="bottom", anchor="w", pady=(6, 0))
+        grid = tk.Frame(area, bg=BG)
+        grid.pack(fill="both", expand=True)
+        grid.grid_propagate(False)
+        for col in range(3):
+            grid.columnconfigure(col, weight=1, uniform="cards")
+        for row in range(2):
+            grid.rowconfigure(row, weight=1, uniform="cards")
+        cards = []
+        for i, name in enumerate(FEATURES):
+            card = FeatureCard(grid, name, lambda n=name: self.show(n))
+            cards.append(card)
+            card.grid(row=i//3, column=i%3, sticky="nsew", padx=(0 if i%3 == 0 else 6,
+                      0 if i%3 == 2 else 6), pady=5)
 
-        self.updates = Updates(self, BASE, area)
+        last_width = None
+
+        def resize(event):
+            nonlocal last_width
+            if event.width == last_width:
+                return
+            last_width = event.width
+            status.configure(wraplength=max(140, event.width - controls.winfo_reqwidth() - 44))
+            for tile in cards:
+                tile.fit(event.width // 3 - 12)
+
+        area.bind("<Configure>", resize)
 
     def leave(self):
         if self.active is None:
@@ -96,6 +103,8 @@ class Assistant:
         return page is not None and page[1].proc is not None
 
     def show(self, name):
+        if name == self.active:
+            return
         if name not in self.pages:
             frame = tk.Frame(self.body, bg=BG)
             try:
@@ -122,15 +131,12 @@ class Assistant:
         if not self.leave():
             return
         self.active = name
-        self.caption.configure(text="功能中心" if name == "首页" else name)
-        if name == "首页":
-            self.back.pack_forget()
-        else:
-            self.back.pack(side="right")
+        self.nav.select(name)
         frame, page = self.pages[name]
         frame.pack(fill="both", expand=True)
         if hasattr(page, "enter"):
             page.enter()
+
 
     def close(self, update_work=None):
         if self.updates.installing:
