@@ -73,11 +73,8 @@ def prices(entries, rules):
     for name, action, sell, buy, best, _, target, sellers, buyers in summaries(entries, *rules):
         low = min(raw[name], default=None)
         lowest = f"{low:,}（{money(low)}）" if low else "暂无"
-        short = target or (money(low) + "*" if low else "收" + best)
-        color = "#71e3ba" if target else "#ffcf79"
-        if "秒卖" in action:
-            short = "收" + best
-            color = "#ffcf79"
+        short = money(low) if low is not None else "—"
+        color = "#71e3ba" if low is not None else "#c6d4de"
         detail = (f"{name}    {action}\n最低摆摊价  {lowest}\n"
                   f"建议摆摊价  {target or '—'}    最高求购  {best or '—'}\n"
                   f"出售 {sellers} 人  {sell}\n求购 {buyers} 人  {buy}")
@@ -131,6 +128,6 @@ class StallPanel:
             self.cells[index].configure(bg="#116b68")
             self.detail.configure(text=self.details[index])
         else:
-            self.detail.configure(text="鼠标移到本窗格子查看最低摆摊价和报价分布\n"
-                                  "绿色为建议价，* 为样本不足时的最低报价，收为最高求购。\n"
+            self.detail.configure(text="格子显示最低摆摊价，— 表示暂无卖家报价。\n"
+                                  "悬停查看建议价、最高求购和报价分布。\n"
                                   "换页或物品位置变化后，再按大写 S 框选。")

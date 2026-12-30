@@ -16,16 +16,25 @@ class StallTests(unittest.TestCase):
                  "c": ([("sell", "吸血", 890000)], []),
                  "d": ([("buy", "吸血", 600999)], [])}
         short, _, detail = prices(combine(scans)[0], (5, 10, 3))["吸血"]
-        self.assertEqual(short, "85万")
+        self.assertEqual(short, "85.5555万")
+        self.assertIn("建议摆摊价  85万", detail)
         self.assertIn("最低摆摊价  855,555（85.5555万）", detail)
         self.assertIn("出售 3 人  85万×2", detail)
         self.assertIn("最高求购  60.0999万", detail)
 
+    def test_instant_sale_does_not_replace_lowest_listing(self):
+        entries = [("sell", "吸血", p) for p in (855555, 870000, 890000)]
+        entries.append(("buy", "吸血", 850000))
+        short, _, detail = prices(entries, (5, 10, 3))["吸血"]
+        self.assertEqual(short, "85.5555万")
+        self.assertIn("建议秒卖", detail)
+
     def test_missing_or_sparse(self):
         quotes = prices([("buy", "合纵", 600000), ("sell", "夜战", 1488888)], (5, 10, 3))
-        self.assertEqual(quotes["合纵"][0], "收60万")
+        self.assertEqual(quotes["合纵"][0], "—")
+        self.assertIn("最高求购  60万", quotes["合纵"][2])
         self.assertIn("最低摆摊价  暂无", quotes["合纵"][2])
-        self.assertEqual(quotes["夜战"][0], "148.8888万*")
+        self.assertEqual(quotes["夜战"][0], "148.8888万")
         panel = StallPanel.__new__(StallPanel)
         panel.names = ["夜战", "合纵", "夜战", "冥思"] + [""]*16
         panel.title, panel.detail = Mock(), Mock()
