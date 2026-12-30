@@ -17,6 +17,7 @@ def build():
         def put(name, data):
             out.writestr("MHXY/" + name, data)
         put("梦幻助手.exe", (BUILD / "Assistant.exe").read_bytes())
+        put("windows/VERSION", (ROOT / "windows/VERSION").read_bytes())
         put("windows/assistant.ico", (ROOT / "windows/assistant.ico").read_bytes())
         put("app.pyw", (ROOT / "app.pyw").read_bytes())
         for p in sorted((ROOT / "mhxy").rglob("*.py")):

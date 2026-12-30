@@ -39,6 +39,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_hotkeys_survive_home_and_treasure_until_exit(self):
         app = Assistant.__new__(Assistant)
+        app.updates = SimpleNamespace(installing=False)
         hotkeys = Hotkeys.__new__(Hotkeys)
         hotkeys.proc = Mock()
         hotkeys.stop = Mock()
@@ -74,3 +75,15 @@ class SuiteTests(unittest.TestCase):
         app.show("摆摊")
         self.assertEqual(market.pack.call_count, 2)
         market.pack_forget.assert_called_once()
+
+    @patch("mhxy.update.detach")
+    @patch("mhxy.desktop.messagebox.askyesno", return_value=False)
+    def test_update_respects_unsaved_session(self, ask, detach):
+        app = Assistant.__new__(Assistant)
+        app.updates = SimpleNamespace(installing=False)
+        app.pages = {"摆摊": (Mock(), Mock(busy=False, scans={"a": []}))}
+        app.root = Mock()
+        self.assertFalse(app.close("work"))
+        ask.assert_called_once()
+        detach.assert_not_called()
+        app.root.destroy.assert_not_called()

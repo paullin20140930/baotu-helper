@@ -18,6 +18,8 @@ with wave.open("mhxy/alert.wav", "rb") as sound:
 root = tk.Tk()
 root.iconbitmap(default=str(Path("windows/assistant.ico").resolve()))
 app = Assistant(root)
+assert app.updates.enabled and app.updates.current == Path("windows/VERSION").read_text().strip()
+assert app.updates.button.cget("text") == "检查更新"
 for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
     app.show(name)
     root.update()
@@ -100,3 +102,35 @@ import mss
 from pynput import keyboard, mouse
 subprocess.run(["hotkeys/AutoHotkey64.exe", "/ErrorStdOut", "hotkeys/SuiteHotkeys.ahk",
                 "--self-test"], timeout=25, check=True)
+
+# Rehearse the installer in a disposable copy. Keep the main test interpreter
+# outside it so that the separate "old" process really releases all DLLs.
+import hashlib
+import tempfile
+from mhxy import update
+
+archive = Path("../../MHXY-Win7-x64.zip").resolve()
+with tempfile.TemporaryDirectory(dir=".") as tmp:
+    parent = Path(tmp).resolve()
+    base = parent / "MHXY"
+    update.unpack(archive, parent, app.updates.current)
+    (base / update.VERSION).write_text("0.0.1")
+    (base / "keep.txt").write_text("keep")
+    info = dict(number=app.updates.current, url=archive.as_uri(),
+                size=archive.stat().st_size, digest=hashlib.sha256(archive.read_bytes()).hexdigest())
+    work = update.prepare(base, info, lambda _: None)
+    # Close only the disposable test UI, after its normal startup handshake.
+    entry = work / "MHXY/app.pyw"
+    entry.write_text(entry.read_text(encoding="utf8").replace(
+        "root.mainloop()", "root.after(5000, root.destroy)\n    root.mainloop()"), encoding="utf8")
+    subprocess.run([str(base / "python/python.exe"), "-E", "-s", "-B", "-c",
+                    "from pathlib import Path; from mhxy.update import detach; "
+                    "import sys; detach(Path.cwd(), Path(sys.argv[1]))", str(work)],
+                   cwd=str(base), check=True, timeout=20)
+    deadline = time.monotonic() + 75
+    while work.exists() and time.monotonic() < deadline:
+        time.sleep(.25)
+    assert not work.exists(), "Installer did not complete the startup handshake"
+    assert (base / update.VERSION).read_text().strip() == app.updates.current
+    assert (base / "keep.txt").read_text() == "keep"
+    time.sleep(6)

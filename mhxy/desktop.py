@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from .floating import Floating
+from .update_ui import Updates
 
 BG, INK, MUTED, JADE = "#f1f5f8", "#143447", "#496476", "#08766e"
 FONT = "Microsoft YaHei UI"
@@ -70,6 +71,8 @@ class Assistant:
             button(inner, action + "  ›", lambda name=title: self.show(name), color).pack(fill="x", pady=(22, 0))
         label(area, "返回首页会暂停打图、摆摊和怪物监控，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
 
+        self.updates = Updates(self, BASE, area)
+
     def leave(self):
         if self.active is None:
             return True
@@ -117,7 +120,12 @@ class Assistant:
         if hasattr(page, "enter"):
             page.enter()
 
-    def close(self):
+    def close(self, update_work=None):
+        if self.updates.installing:
+            return False
+        if update_work and "摆摊" in self.pages and self.pages["摆摊"][1].busy:
+            messagebox.showinfo("更新", "摆摊正在扫描，请完成后再更新。")
+            return False
         if "摆摊" in self.pages and self.pages["摆摊"][1].scans:
             if not messagebox.askyesno("退出梦幻助手", "摆摊记录将清空，尚未导出的修正会丢失。确认退出？"):
                 return
@@ -133,7 +141,11 @@ class Assistant:
         if self.leave():
             if "快捷键" in self.pages:
                 self.pages["快捷键"][1].stop()
+            if update_work:
+                from .update import detach
+                detach(BASE, update_work)
             self.root.destroy()
+            return True
 
 
 class Hotkeys:
