@@ -25,6 +25,16 @@ class Hold:
         return False
 
 
+def hot_color(title):
+    if "暂停" in title:
+        return "#ff9292"
+    if "保护" in title:
+        return "#ffd479"
+    if "正在" in title:
+        return "#83caff"
+    return "#65edb2"
+
+
 class Floating:
     def __init__(self, app):
         self.app = app
@@ -94,7 +104,7 @@ class Floating:
             self.notice.pack_forget()
             if hot:
                 self.hot.configure(text=state[0] + "  ·  Esc", fg="#d7e3eb"
-                                   if not hot.hwnd else ("#65edb2" if "开启" in state[0] else "#ff9292"))
+                                   if not hot.hwnd else hot_color(state[0]))
                 self.hot.pack()
             if market:
                 self.market.configure(text=("摆摊监控已开启" if state[1] else "摆摊监控已暂停") + "  ·  Esc 1 秒",

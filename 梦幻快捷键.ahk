@@ -5,6 +5,8 @@ CoordMode("Mouse", "Client")
 
 RunningMode := ""
 CancelRequested := false
+TypingUntil := 0
+TypingWindow := 0
 
 ; 常驻状态栏：不激活窗口，分层窗口配合 WS_EX_TRANSPARENT 让鼠标穿透。
 StatusGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020", "梦幻快捷键状态")
@@ -26,15 +28,11 @@ if !Managed && !DllCall("IsWindowVisible", "Ptr", StatusGui.Hwnd, "Int")
 try WinSetTransparent(235, StatusGui.Hwnd)
 
 ; 只记录最近输入时间，透传原键，不保存文字。
-TypingUntil := 0
-AfterFunction := false
 loop 8
     Hotkey("~*$F" A_Index, FunctionPressed)
 
 FunctionPressed(*) {
-    global TypingUntil, AfterFunction
-    TypingUntil := 0
-    AfterFunction := true
+    ClearRecentInput()
 }
 
 for bounds in [[8,8], [13,13], [32,32], [48,48], [53,57], [65,90], [96,105], [186,192], [219,222], [229,229]] {
@@ -43,17 +41,40 @@ for bounds in [[8,8], [13,13], [32,32], [48,48], [53,57], [65,90], [96,105], [18
 }
 
 MarkTyping(*) {
-    global TypingUntil, AfterFunction
-    AfterFunction := false
+    global TypingUntil, TypingWindow
+    TypingWindow := WinExist("A")
     TypingUntil := A_TickCount + 1000
 }
 
-TypingActive() {
-    global TypingUntil, AfterFunction
-    if AfterFunction
+ClearRecentInput() {
+    global TypingUntil, TypingWindow
+    TypingUntil := 0
+    TypingWindow := 0
+}
+
+CheckGameSwitch(hwnd, isGame) {
+    global TypingWindow
+    if hwnd && hwnd != TypingWindow && isGame
+        ClearRecentInput()
+}
+
+RecentInput() {
+    global TypingUntil, TypingWindow
+    if A_TickCount >= TypingUntil
         return false
-    if A_TickCount < TypingUntil
-        return true
+    hwnd := WinExist("A")
+    if hwnd && hwnd != TypingWindow {
+        try CheckGameSwitch(hwnd, RegExMatch(WinGetTitle(hwnd), "i)^梦幻西游\s*ONLINE"))
+    }
+    return A_TickCount < TypingUntil
+}
+
+TypingActive() {
+    recent := RecentInput()
+    return recent || TextFocused()
+}
+
+TextFocused() {
     info := Buffer(24 + 6 * A_PtrSize, 0)
     NumPut("UInt", info.Size, info)
     if !DllCall("GetGUIThreadInfo", "UInt", 0, "Ptr", info)
@@ -71,16 +92,36 @@ if A_Args.Length && A_Args[1] = "--self-test" {
     if !TypingActive()
         ExitApp(4)
     FunctionPressed()
-    if TypingUntil || !AfterFunction
+    if TypingUntil
         ExitApp(5)
+    for button in ["left", "right"] {
+        MarkTyping()
+        CancelOperation(button)
+        if TypingUntil
+            ExitApp(6)
+    }
     MarkTyping()
-    if AfterFunction || !TypingActive()
-        ExitApp(6)
+    TypingWindow := 100
+    CheckGameSwitch(100, true)
+    CheckGameSwitch(200, false)
+    if !TypingUntil
+        ExitApp(7)
+    CheckGameSwitch(200, true)
+    if TypingUntil
+        ExitApp(8)
+    if !BeginOperation("battle") || HotkeyState() != "battle"
+        ExitApp(9)
+    EndOperation()
+    BeginOperation("team")
+    CancelOperation("left")
+    if ShouldStop() || HotkeyState() != "team"
+        ExitApp(10)
+    EndOperation()
     ToggleHotkeys()
     if !A_IsSuspended || !InStr(StatusLabel.Text, "已关闭")
         ExitApp(2)
     ToggleHotkeys()
-    if A_IsSuspended || !InStr(StatusLabel.Text, "已开启")
+    if A_IsSuspended || InStr(StatusLabel.Text, "已关闭")
         ExitApp(3)
     ExitApp(0)
 }
@@ -89,17 +130,34 @@ SetTimer(() => ToolTip(), -2200)
 ; 从托盘菜单暂停或恢复也要同步。
 SetTimer(UpdateHotkeyStatus, 250)
 
+HotkeyState() {
+    global RunningMode
+    if A_IsSuspended
+        return "off"
+    if RunningMode != ""
+        return RunningMode
+    if RecentInput()
+        return "typing"
+    return TextFocused() ? "focus" : "on"
+}
+
 UpdateHotkeyStatus() {
     global StatusLabel
-    static lastState := -1
-    suspended := A_IsSuspended
-    if suspended = lastState
+    static lastState := ""
+    static labels := Map("on", "快捷键已开启", "off", "快捷键已关闭",
+        "typing", "打字保护中", "focus", "输入框保护中",
+        "battle", "正在执行战斗", "team", "正在组队选人")
+    state := HotkeyState()
+    if state = lastState
         return
-    StatusLabel.SetFont(suspended ? "cFF9292" : "c65EDB2")
-    StatusLabel.Text := suspended ? "快捷键已关闭  ·  Esc" : "快捷键已开启  ·  Esc"
+    static colors := Map("off", "FF9292", "on", "65EDB2", "typing", "FFD479",
+        "focus", "FFD479", "battle", "83CAFF", "team", "83CAFF")
+    color := colors[state]
+    StatusLabel.SetFont("c" color)
+    StatusLabel.Text := labels[state] "  ·  Esc"
     StatusLabel.Redraw()
     A_IconTip := StatusLabel.Text
-    lastState := suspended
+    lastState := state
 }
 
 
@@ -162,11 +220,12 @@ ToggleHotkeys() {
 ; 鼠标停止操作
 ; ====================
 
-~LButton::CancelOperation("left")
-~RButton::CancelOperation("right")
+~*LButton::CancelOperation("left")
+~*RButton::CancelOperation("right")
 
 CancelOperation(button) {
     global RunningMode, CancelRequested
+    ClearRecentInput()
 
     if RunningMode = ""
         return

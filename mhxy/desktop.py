@@ -203,7 +203,11 @@ class Hotkeys:
         find.restype = ctypes.c_void_p
         self.hwnd = None
         for state, title, action, color in [("on", "快捷键已开启", "暂停快捷键", JADE),
-                                            ("off", "快捷键已暂停", "恢复快捷键", "#a23e32")]:
+                                            ("off", "快捷键已暂停", "恢复快捷键", "#a23e32"),
+                                            ("typing", "打字保护中", "暂停快捷键", "#915800"),
+                                            ("focus", "输入框保护中", "暂停快捷键", "#915800"),
+                                            ("battle", "正在执行战斗", "暂停快捷键", "#265d94"),
+                                            ("team", "正在组队选人", "暂停快捷键", "#265d94")]:
             self.hwnd = find(None, f"MHXY-{self.proc.pid}-{state}")
             if self.hwnd:
                 self.status.configure(text=title, fg=color)

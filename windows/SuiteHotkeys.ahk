@@ -6,7 +6,7 @@ OnMessage(0x8002, (*) => ExitApp())
 PublishState() {
     global StatusGui
     if IsSet(StatusGui)
-        StatusGui.Title := "MHXY-" DllCall("GetCurrentProcessId") (A_IsSuspended ? "-off" : "-on")
+        StatusGui.Title := "MHXY-" DllCall("GetCurrentProcessId") "-" HotkeyState()
 }
 ToggleFromApp(*) {
     ToggleHotkeys()
