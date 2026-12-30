@@ -4,11 +4,11 @@ from dataclasses import dataclass
 
 def bounds(box, name, size):
     x, y, w, h = box
-    # Tiangang and unidentified Disha hits cover only part of the nameplate.
+    # Tiangang and Disha hits cover only part of the nameplate.
     center = x + w//2
     if name.startswith("天"):
         center = x + w
-    elif "星级待确认" in name:
+    elif name.startswith("地"):
         center = x - h//2
     return (max(1, min(x-5, center-3*h)), max(1, y-7*h),
             min(size[0]-2, max(x+w+5, center+3*h)), min(size[1]-2, y+h+5))

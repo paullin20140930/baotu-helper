@@ -59,8 +59,8 @@ for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
         yacha = app.pages[name][1]
         if name == "天地":
             from mhxy.tiandi import Tiandi
-            assert Tiandi().glyphs["six"].shape == (16, 64)
-            assert [n for n,v in yacha.levels.items() if v.get()] == [4, 5, 6, 7]
+            assert Tiandi().glyphs["di"].shape == (16, 16)
+            assert yacha.sky.get() and yacha.earth.get()
         yacha.mark((10, 10, 400, 300), [(120, 100, 60, 16)])
         root.update()
         assert yacha.overlay.winfo_ismapped()

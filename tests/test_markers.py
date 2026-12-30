@@ -32,7 +32,7 @@ class MarkerTests(unittest.TestCase):
     def test_body_and_label_are_inside_client(self):
         for box, name, center in [((710,562,50,13), "", 735),
                                   ((429,672,39,14), "天英星", 468),
-                                  ((538,537,112,16), "6星 · 地狂星", 594)]:
+                                  ((602,537,48,16), "地狂星", 594)]:
             left, top, right, bottom = bounds(box, name, (1024,768))
             self.assertLessEqual(left, min(box[0], center-30))
             self.assertGreaterEqual(right, max(box[0]+box[2], center+30))
