@@ -37,11 +37,19 @@ FunctionPressed(*) {
 
 for bounds in [[8,8], [13,13], [32,32], [48,48], [53,57], [65,90], [96,105], [186,192], [219,222], [229,229]] {
     loop bounds[2] - bounds[1] + 1
-        Hotkey("~*$vk" Format("{:02X}", bounds[1] + A_Index - 1), MarkTyping)
+        Hotkey("~*$vk" Format("{:02X}", bounds[1] + A_Index - 1), MarkTyping.Bind(bounds[1] + A_Index - 1))
 }
 
-MarkTyping(*) {
+IsGameAltKey(hotkey, alt) {
+    return alt && (hotkey = 0x44 || hotkey = 0x51 || hotkey = 0x54)  ; D, Q, T
+}
+
+MarkTyping(hotkey := "", *) {
     global TypingUntil, TypingWindow
+    if IsGameAltKey(hotkey, GetKeyState("Alt")) {
+        ClearRecentInput()
+        return
+    }
     TypingWindow := WinExist("A")
     TypingUntil := A_TickCount + 1000
 }
@@ -88,6 +96,10 @@ TextFocused() {
 }
 
 if A_Args.Length && A_Args[1] = "--self-test" {
+    for code in [0x44, 0x51, 0x54] {
+        if !IsGameAltKey(code, true) || IsGameAltKey(code, false)
+            ExitApp(13)
+    }
     if !IsOtherGame(100, 200, "梦幻西游 ONLINE - 角色")
         ExitApp(11)
     if IsOtherGame(100, 100, "梦幻西游 ONLINE") || IsOtherGame(100, 200, "记事本")

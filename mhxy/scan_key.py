@@ -49,6 +49,7 @@ _TYPING_KEYS = (8, 13, 32, 229, *range(48, 58), *range(65, 91),
                 *range(96, 106), *range(186, 193), *range(219, 223))
 
 
+GAME_ALT_KEYS = {ord(c) for c in "DQT"}
 _FUNCTION_KEYS = range(0x70, 0x78)  # VK_F1 through VK_F8
 
 
@@ -58,6 +59,7 @@ class TypingGuard:
         self.until = 0.0
         self.after_function = False
         self.held_functions = set()
+        self.held_game_letters = set()
 
     def function_pressed(self):
         self.until = 0.0
@@ -96,8 +98,14 @@ class TypingGuard:
             if functions - self.held_functions:
                 self.function_pressed()
             self.held_functions = functions
-            if any(down(vk) & 0x8000 for vk in _TYPING_KEYS if vk != 83):
+            letters = {vk for vk in GAME_ALT_KEYS if down(vk) & 0x8000}
+            self.held_game_letters.intersection_update(letters)
+            if down(18) & 0x8000 and letters - self.held_game_letters:
+                self.held_game_letters.update(letters)
+                self.function_pressed()
+            if any(down(vk) & 0x8000 for vk in _TYPING_KEYS
+                   if vk != 83 and vk not in self.held_game_letters):
                 return self.blocked(False)
-            if self.after_function and any(down(vk) & 0x8000 for vk in (9, 16, 17, 18, 27, 120, 121, 122, 123)):
+            if self.after_function and any(down(vk) & 0x8000 for vk in (9, 16, 17, 27, 120, 121, 122, 123)):
                 self.after_function = False
         return pressed and self.blocked(caps_only())

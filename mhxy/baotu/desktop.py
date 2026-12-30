@@ -4,15 +4,18 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ..scan_key import TypingGuard, is_scan_key
+from ..scan_key import GAME_ALT_KEYS, TypingGuard, is_scan_key
 from ..desktop import BG, INK, JADE, MUTED, button, label
 from .locations import GOLDEN_LOCATIONS
 from .scanner import BaotuScanner
 
 
-def physical_key(message, data):
+def physical_key(message, data, guard=None):
     # Windows low-level keyboard hook: ignore injected keys and Alt combinations.
     # In particular the battle macro sends Alt+Q, which must not end a scan.
+    if (guard and message in (0x100, 0x104) and data.flags & 0x20
+            and not data.flags & 0x10 and data.vkCode in GAME_ALT_KEYS):
+        guard.function_pressed()
     return not (data.flags & (0x10 | 0x20))
 
 
@@ -105,7 +108,7 @@ class Treasure:
                 held.discard(command_for(key, keyboard, self.hotkeys_running()))
 
         self.listener = keyboard.Listener(on_press=press, on_release=release,
-                                          win32_event_filter=physical_key)
+                                          win32_event_filter=lambda msg, data: physical_key(msg, data, guard))
         self.listener.start()
         self.start_button.configure(text="暂停扫描")
         self.status.configure(text="正在监听游戏按键，等待扫描…")

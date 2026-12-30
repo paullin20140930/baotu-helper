@@ -98,3 +98,29 @@ class TypingTests(unittest.TestCase):
             keys.remove(65)
             self.assertTrue(guard.market_blocked(True))
             keys.clear()
+
+    @patch.object(scan_key.sys, "platform", "win32")
+    @patch.object(scan_key.ctypes, "windll", create=True)
+    def test_game_alt_keys(self, dll):
+        from mhxy.baotu.desktop import physical_key
+        user = dll.user32
+        user.GetKeyState.return_value = 1
+        user.GetGUIThreadInfo.return_value = 0
+        for letter in "DQTA":
+            vk = ord(letter)
+            guard = scan_key.TypingGuard()
+            guard.blocked(False)
+            self.assertFalse(physical_key(0x104, SimpleNamespace(flags=0x20, vkCode=vk), guard))
+            self.assertEqual(guard.after_function, letter != "A")
+            guard.blocked(False)
+            keys = {18, vk}
+            user.GetAsyncKeyState.side_effect = lambda code: 0x8000 if code in keys else 0
+            guard.market_blocked(False)
+            keys.remove(18)
+            guard.market_blocked(False)
+            keys.clear()
+            self.assertEqual(guard.market_blocked(True), letter == "A")
+            keys.add(vk)
+            guard.market_blocked(False)
+            keys.clear()
+            self.assertTrue(guard.market_blocked(True))
