@@ -1,0 +1,201 @@
+"""Home-page controls for independent Windows game clients."""
+import ctypes
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+from tkinter import filedialog, messagebox, ttk
+
+from .window_path import executable
+
+SETTINGS = Path(os.environ.get("APPDATA") or Path.home()) / "MHXY" / "game.json"
+TITLE = re.compile(r"^梦幻西游\s*ONLINE(?:$|[\s\-（(])", re.I)
+
+
+def settings():
+    try:
+        data = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "launcher" not in data:
+            data.setdefault("count", 5)
+            if (type(data["count"]) is int and 1 <= data["count"] <= 5
+                    and isinstance(data.get("client", ""), str)):
+                return data
+        if (isinstance(data, dict) and isinstance(data.get("launcher"), str)
+                and data["launcher"].lower().endswith((".exe", ".lnk"))
+                and type(data.get("count")) is int and 1 <= data["count"] <= 5
+                and isinstance(data.get("client", ""), str)):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def caption(hwnd):
+    title = ctypes.create_unicode_buffer(512)
+    ctypes.windll.user32.GetWindowTextW(wintypes.HWND(hwnd), title, len(title))
+    return title.value
+
+
+def identity(hwnd):
+    user = ctypes.windll.user32
+    handle = wintypes.HWND(hwnd)
+    if user.IsWindowVisible(handle) and not user.GetWindow(handle, 4):  # GW_OWNER
+        if TITLE.match(caption(hwnd)):
+            return executable(hwnd)
+    return None
+
+
+def windows():
+    result = {}
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        path = identity(hwnd)
+        if path:
+            result[hwnd] = path
+        return True
+
+    if not ctypes.windll.user32.EnumWindows(visit, 0):
+        raise ctypes.WinError()
+    return result
+
+
+class GameControls:
+    def __init__(self, header, status, button):
+        self.header = header
+        self.status = status
+        self.data = settings()
+        self.busy = False
+        self.buttons = [
+            button(header, "启动设置", self.configure, "#496476"),
+            button(header, "一键启动", self.launch),
+        ]
+        for control in self.buttons:
+            control.pack(side="right", padx=4)
+        self.count = ttk.Combobox(header, width=5, state="readonly",
+                                  values=[f"{n} 开" for n in range(1, 6)])
+        self.count.current(self.data.get("count", 5) - 1)
+        self.count.pack(side="right", padx=4)
+        self.count.bind("<<ComboboxSelected>>", self.change_count)
+        self.describe()
+
+    def change_count(self, event):
+        if not self.save(dict(self.data, count=self.count.current() + 1)):
+            self.count.current(self.data.get("count", 5) - 1)
+
+    def describe(self):
+        self.status.config(text=("每次启动 {} 个窗口 · {}".format(
+            self.data["count"], Path(self.data["launcher"]).name)
+            if "launcher" in self.data else "选择启动数量，首次启动时选择游戏程序。"))
+
+    def save(self, data):
+        try:
+            SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+            temp = SETTINGS.with_suffix(".tmp")
+            temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            temp.replace(SETTINGS)
+        except OSError as exc:
+            messagebox.showerror("无法保存游戏设置", str(exc), parent=self.header)
+            return False
+        self.data = data
+        self.describe()
+        return True
+
+    def configure(self):
+        path = filedialog.askopenfilename(parent=self.header, title="选择平时启动梦幻西游的程序或快捷方式",
+                                          filetypes=[("游戏程序", "*.exe *.lnk")])
+        if not path or Path(path).suffix.lower() not in (".exe", ".lnk"):
+            return False
+        data = dict(launcher=path, count=self.data.get("count", 5))
+        if "launcher" not in self.data and self.data.get("client"):
+            data["client"] = self.data["client"]
+        return self.save(data)
+
+    def state(self, busy, text):
+        self.busy = busy
+        self.count.config(state="disabled" if busy else "readonly")
+        for control in self.buttons:
+            control.config(state="disabled" if busy else "normal")
+        self.status.config(text=text)
+
+    def launch(self):
+        if self.busy or sys.platform != "win32":
+            return
+        if "launcher" not in self.data or not Path(self.data["launcher"]).is_file():
+            if not self.configure():
+                return
+        try:
+            self.before = set(windows())
+        except OSError as exc:
+            self.state(False, str(exc))
+            return
+        self.start_one(0)
+
+    def start_one(self, done):
+        path = Path(self.data["launcher"])
+        total = self.data["count"]
+        try:
+            shell = ctypes.windll.shell32.ShellExecuteW
+            shell.restype = ctypes.c_void_p
+            result = shell(None, "open", str(path), None, str(path.parent), 1)
+            if not result or result <= 32:
+                raise OSError("Windows 启动失败，错误码 {}".format(result or 0))
+        except OSError as exc:
+            self.state(False, "已启动 {} 次，后续启动已停止。{}".format(done, exc))
+            return
+        done += 1
+        self.state(True, "已发送启动请求 {}/{}".format(done, total))
+        if done < total:
+            self.header.after(1500, self.start_one, done)
+        else:
+            self.header.after(1500, self.arrange, 40)
+
+    def arrange(self, retries):
+        total = self.data["count"]
+        try:
+            new = {h: p for h, p in windows().items() if h not in self.before
+                   and (not self.data.get("client") or self.data["client"] == p)}
+        except OSError as exc:
+            self.state(False, str(exc))
+            return
+        if len(new) > total or len(set(new.values())) > 1:
+            self.state(False, "发现额外游戏窗口，已跳过平铺。")
+        elif len(new) < total and retries:
+            self.state(True, f"正在等待游戏窗口 {len(new)}/{total}…")
+            self.header.after(750, self.arrange, retries - 1)
+        elif len(new) > 1:
+            placed = tile(new)
+            self.state(False, f"已请求平铺 {placed}/{total} 个新窗口，请扫码登录。")
+        else:
+            self.state(False, f"已检测到 {len(new)}/{total} 个新窗口，请检查游戏启动情况。")
+
+def layout(area, count):
+    left, top, right, bottom = area
+    cols = 3 if count == 5 else min(2, count)
+    rows = (count + cols - 1) // cols
+    width, height = (right - left) // cols, (bottom - top) // rows
+    for i in range(count):
+        row, col = divmod(i, cols)
+        used = min(cols, count - row * cols)
+        yield left + (cols - used) * width // 2 + col * width, top + row * height, width, height
+
+
+def tile(targets):
+    user = ctypes.windll.user32
+    area = wintypes.RECT()
+    if not user.SystemParametersInfoW(48, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
+        return 0
+    placed = 0
+    cells = layout((area.left, area.top, area.right, area.bottom), len(targets))
+    for (hwnd, path), cell in zip(targets.items(), cells):
+        if identity(hwnd) != path:
+            continue
+        handle = wintypes.HWND(hwnd)
+        if user.IsIconic(handle) or user.IsZoomed(handle):
+            user.ShowWindowAsync(handle, 9)
+        # Don't activate the client or block Tk on a loading game.
+        if user.SetWindowPos(handle, None, *cell, 0x4014):
+            placed += 1
+    return placed

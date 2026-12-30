@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from .floating import Floating
+from .game import GameControls
 from .update_ui import Updates
 
 BG, INK, MUTED, JADE = "#f1f5f8", "#143447", "#496476", "#08766e"
@@ -48,7 +49,12 @@ class Assistant:
     def home(self, frame):
         area = tk.Frame(frame, bg=BG)
         area.pack(expand=True, fill="x", padx=16)
-        label(area, "选择一项功能", 21, INK, "bold").pack(anchor="w", pady=(0, 20))
+        header = tk.Frame(area, bg=BG)
+        header.pack(fill="x", pady=(0, 10))
+        label(header, "选择一项功能", 21, INK, "bold").pack(side="left")
+        status = label(area, "", 10, MUTED)
+        status.pack(anchor="w", pady=(0, 8))
+        self.game = GameControls(header, status, button)
         row = tk.Frame(area, bg=BG)
         row.pack(fill="x")
         for i, (title, symbol, description, action, color) in enumerate([

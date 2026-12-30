@@ -10,6 +10,7 @@ from uuid import uuid4
 from PIL import ImageGrab
 
 from ..scan_key import caps_only
+from ..window_path import executable
 
 SETTINGS = Path(os.environ.get("APPDATA") or Path.home()) / "MHXY" / "market.json"
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
@@ -106,7 +107,7 @@ def window_program(box=None):
     if sys.platform != "win32":
         return None
     from ctypes import wintypes
-    user, kernel = ctypes.windll.user32, ctypes.windll.kernel32
+    user = ctypes.windll.user32
     if box:
         x, y, right, bottom = box
         user.WindowFromPoint.restype = wintypes.HWND
@@ -114,22 +115,7 @@ def window_program(box=None):
     else:
         user.GetForegroundWindow.restype = wintypes.HWND
         hwnd = user.GetForegroundWindow()
-    pid = wintypes.DWORD()
-    user.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
-    if pid.value in (0, os.getpid()):
-        return None
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    handle = kernel.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        return None
-    try:
-        size = wintypes.DWORD(32768)
-        path = ctypes.create_unicode_buffer(size.value)
-        if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size)):
-            return path.value.casefold()
-    finally:
-        kernel.CloseHandle(wintypes.HANDLE(handle))
-    return None
+    return executable(hwnd)
 
 
 def can_capture(program, box):
