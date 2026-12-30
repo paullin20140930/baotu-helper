@@ -222,19 +222,19 @@ OperateAll(key) {
                 return
 
             Send(key)
-            Sleep(200)
+            Sleep(100)
 
             if ShouldStop()
                 return
 
             Send(key)
-            Sleep(200)
+            Sleep(100)
 
             if ShouldStop()
                 return
 
             Send("^{Tab}")
-            Sleep(300)
+            Sleep(150)
         }
     } finally {
         EndOperation()
@@ -255,7 +255,7 @@ JoinTeam() {
             if ShouldStop()
                 return
             Send("!y")
-            Sleep(300)
+            Sleep(150)
             Send("!t")
 
             while !GetKeyState("LButton", "P") {
