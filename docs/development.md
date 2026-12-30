@@ -38,6 +38,7 @@ pip install mss pillow numpy pynput rapidocr-onnxruntime
 | [market](../tests/fixtures/market/) | 5 张随包示例图，含 3 张出售、2 张求购 |
 | [market_regression](../tests/fixtures/market_regression/) | 摆摊实测图按 `buy/` 求购、`sell/` 出售分类。历史报告保留原截图文件名，便于核对 |
 | [tiandi](../tests/fixtures/tiandi/) | 天罡、地煞名牌 |
+| [yacha](../tests/fixtures/yacha/) | 夜叉名牌，系统公告放在 [notices](../tests/fixtures/yacha/notices/) |
 
 在仓库根目录运行 `python -m unittest discover -v`。如需同时验证真实截图的 OCR 结果，请先设置环境变量 `MARKET_OCR_TEST=1`。测试无需启动游戏或授权录屏。
 

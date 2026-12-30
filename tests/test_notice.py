@@ -11,7 +11,7 @@ from PIL import Image
 from mhxy.notice import Notices, map_name, font_templates
 from mhxy.yacha_desktop import Yacha, observe
 
-SAMPLE = Path(__file__).resolve().parents[1] / "{3B982B15-CD95-484C-B8B9-4237D16D2A59}.png.jpg"
+SAMPLE = Path(__file__).parent / "fixtures/yacha/notices/spawn.jpg"
 
 
 class NoticeTests(unittest.TestCase):
