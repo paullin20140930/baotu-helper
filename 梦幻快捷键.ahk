@@ -61,6 +61,18 @@ UpdateHotkeyStatus() {
 
 #HotIf !WinActive("MHXY-Market-Selection")
 $Esc:: {
+    global Managed, StatusGui
+    hwnd := StatusGui.Hwnd
+    if Managed && DllCall("GetPropW", "Ptr", hwnd, "Str", "MHXY.Market", "Ptr") {
+        if !KeyWait("Esc", "T1") {
+            if DllCall("GetPropW", "Ptr", hwnd, "Str", "MHXY.Market", "Ptr")
+                DllCall("SetPropW", "Ptr", hwnd, "Str", "MHXY.Hold", "Ptr", 1)
+            KeyWait("Esc")
+            return
+        }
+        ToggleHotkeys()
+        return
+    }
     ToggleHotkeys()
     KeyWait("Esc")
 }

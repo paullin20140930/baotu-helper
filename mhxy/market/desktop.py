@@ -28,6 +28,7 @@ def run_scan(paths, kind, events, known):
 class Market:
     def __init__(self, root, embedded=False):
         self.root = root
+        self.embedded = embedded
         if not embedded:
             root.title("摆摊助手 · 梦幻西游")
             root.geometry("1060x640")
@@ -129,7 +130,7 @@ class Market:
         return table
 
     def describe(self):
-        self.monitor.configure(text="暂停监控" if self.watcher else "开始监控")
+        self.monitor.configure(text=("暂停监控" if self.watcher else "开始监控") + (" · Esc 1秒" if self.embedded else ""))
         self.folder.configure(text="更改目录" if self.directory_path else "选择目录")
         if not self.directory_path:
             self.info.set("第一步：选择保存目录，再切回游戏按 S 框选。")

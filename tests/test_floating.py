@@ -2,10 +2,29 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from mhxy.floating import Floating
+from mhxy.floating import Floating, Hold
 
 
 class FloatingTests(unittest.TestCase):
+    def test_threshold_repeat_and_rearm(self):
+        hold = Hold()
+        self.assertFalse(hold.update(True, True, 0))
+        self.assertFalse(hold.update(True, True, .99))
+        self.assertTrue(hold.update(True, True, 1))
+        self.assertFalse(hold.update(True, True, 4))
+        self.assertFalse(hold.update(False, True, 5))
+        self.assertFalse(hold.update(True, True, 6))
+        self.assertTrue(hold.update(True, True, 7))
+
+    def test_cancel_and_navigation_require_release(self):
+        hold = Hold()
+        hold.update(True, True, 0)
+        hold.update(True, False, .5)
+        self.assertFalse(hold.update(True, True, 2))
+        hold.update(False, True, 3)
+        hold.update(True, True, 4)
+        self.assertTrue(hold.update(True, True, 5))
+
     def test_click_vs_drag(self):
         floating = Floating.__new__(Floating)
         floating.window = Mock()
@@ -26,3 +45,21 @@ class FloatingTests(unittest.TestCase):
         callbacks["<ButtonPress-1>"](start)
         callbacks["<ButtonRelease-1>"](start)
         toggle.assert_called_once()
+
+    @patch("mhxy.floating.ctypes.windll", create=True)
+    def test_ahk_hold_only_toggles_active_market(self, dll):
+        floating = Floating.__new__(Floating)
+        floating.hold = Hold()
+        floating.window = Mock()
+        floating.window.grab_current.return_value = None
+        market, hot = Mock(), Mock(hwnd=123)
+        floating.app = SimpleNamespace(active="摆摊", pages={"摆摊": (None, market)})
+        user = dll.user32
+        user.GetAsyncKeyState.return_value = 0
+        user.RemovePropW.return_value = 1
+        floating.check_escape(hot, market)
+        market.toggle_watch.assert_called_once()
+        hot.switch.assert_not_called()
+        floating.app.active = "首页"
+        floating.check_escape(hot, None)
+        market.toggle_watch.assert_called_once()

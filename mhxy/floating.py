@@ -1,12 +1,34 @@
 """Shared always-on-top controls for the Windows suite."""
 import ctypes
 import sys
+import time
 import tkinter as tk
+
+
+class Hold:
+    def __init__(self):
+        self.start = None
+        self.handled = False
+
+    def update(self, down, allowed, now):
+        if not down:
+            self.start = None
+            self.handled = False
+        elif not allowed:
+            # Esc used to dismiss a selection must be released before another hold.
+            self.handled = True
+        elif self.start is None:
+            self.start = now
+        elif not self.handled and now - self.start >= 1:
+            self.handled = True
+            return True
+        return False
 
 
 class Floating:
     def __init__(self, app):
         self.app = app
+        self.hold = Hold()
         self.window = win = tk.Toplevel(app.root)
         win.withdraw()
         win.overrideredirect(True)
@@ -66,7 +88,7 @@ class Floating:
                                    if not hot.hwnd else ("#65edb2" if "开启" in state[0] else "#ff9292"))
                 self.hot.pack()
             if market:
-                self.market.configure(text=("摆摊监控已开启" if state[1] else "摆摊监控已暂停"),
+                self.market.configure(text=("摆摊监控已开启" if state[1] else "摆摊监控已暂停") + "  ·  Esc 1 秒",
                                       fg="#65edb2" if state[1] else "#ff9292")
                 self.market.pack()
             if hot or market:
@@ -82,4 +104,22 @@ class Floating:
                         user.SetWindowLongW(hwnd, -20, style | 0x08000000)
             else:
                 self.window.withdraw()
+        if sys.platform == "win32":
+            self.check_escape(hot, market)
         app.root.after(50, self.refresh)
+
+    def check_escape(self, hot, market):
+        user = ctypes.windll.user32
+        allowed = bool(market and not self.window.grab_current())
+        if hot and hot.hwnd:
+            # AHK owns the suppressed key, including while macros are suspended.
+            hwnd = ctypes.c_void_p(hot.hwnd)
+            if allowed:
+                user.SetPropW(hwnd, "MHXY.Market", 1)
+            else:
+                user.RemovePropW(hwnd, "MHXY.Market")
+            if user.RemovePropW(hwnd, "MHXY.Hold") and allowed:
+                self.toggle_market()
+        down = bool(user.GetAsyncKeyState(0x1B) & 0x8000)
+        if self.hold.update(down, allowed and not hot, time.monotonic()):
+            self.toggle_market()
