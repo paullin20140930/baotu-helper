@@ -260,6 +260,7 @@ class GearPage:
         self.busy = True
         role, plan = self.role.get(), self.plan.get()
         events = Queue()
+        failed = []
         def worker():
             try:
                 src = inputs.pop(0)
@@ -286,7 +287,7 @@ class GearPage:
                 self.busy = False
                 return
             if data is None:
-                self.status.set("识别失败：" + payload)
+                failed.append(str(payload))
             else:
                 self.status.set("请核对装备，取消则跳过此件。")
                 self.edit(data, payload)
@@ -294,7 +295,8 @@ class GearPage:
                 start()
             else:
                 self.busy = False
-                self.status.set("录入结束。请检查左侧部位及右侧属性。")
+                self.status.set(f"{len(failed)} 件识别失败：{failed[-1]}" if failed else
+                                "录入结束。请检查左侧部位及右侧属性。")
         start()
 
     def poll(self):

@@ -1,6 +1,6 @@
 # 梦幻助手 · Windows 集成版
 
-**[下载 MHXY-Win7-x64.zip](https://github.com/paullin20140930/baotu-helper/releases/latest/download/MHXY-Win7-x64.zip)**（约 96 MB）。也可在 [Releases](https://github.com/paullin20140930/baotu-helper/releases) 的 Assets 下选择这个文件，避免下载源码包。适用于 Windows 7 SP1 64 位环境，打图、摆摊、天地、梦魇夜叉、快捷键共用一个软件窗口。
+**[下载 MHXY-Win7-x64.zip](https://github.com/paullin20140930/baotu-helper/releases/latest/download/MHXY-Win7-x64.zip)**（约 96 MB）。也可在 [Releases](https://github.com/paullin20140930/baotu-helper/releases) 的 Assets 下选择这个文件，避免下载源码包。适用于 Windows 7 SP1 64 位环境，打图、摆摊、装备、天地、梦魇夜叉、快捷键共用一个软件窗口。
 
 ## 启动和退出游戏
 
@@ -23,6 +23,7 @@
 | --- | --- |
 | [打图](docs/baotu.md) | 扫描宝图，按地图分组，生成挖图清单 |
 | [摆摊](docs/market.md) | 自动保存行情，重启恢复近 7 天报价，在「我的摊位」悬停查价 |
+| [装备](docs/gear.md) | 保存角色穿戴，只录入替换件，横向对比多套方案的属性与差值 |
 | [天地](docs/tiandi.md) | 分别监控天罡和地煞，发现任意星级地煞都提醒 |
 | [梦魇夜叉](docs/yacha.md) | 从系统公告获取刷新地点，在场景中标记夜叉 |
 | [快捷键](docs/hotkeys.md) | 设置后台快捷键，查看数字键和 Esc 的用法 |

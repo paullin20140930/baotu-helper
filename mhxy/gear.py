@@ -41,9 +41,12 @@ def parse(lines):
             if marker in text.split("耐久")[0]:
                 slot = part
                 break
-    text = re.sub(r"(等级[+-]\d+)\|\d+(?=\[)", r"\1", text)
-    text = re.sub(r"(\+\d+)\|(?=\[)", r"\1", text)
+    text = re.sub(r"(等级[+-]\d+)\|\d+(?=\[[+-]\d)", r"\1", text)
+    text = re.sub(r"(\+\d+)\|(?=\[[+-]\d)", r"\1", text)
     text = text.replace("气咖", "气血").replace("时[+", "[+").replace("法杀防御", "法术防御")
+    text = text.replace("气而+", "气血+").replace("气血±", "气血+")
+    text = re.sub(r"(符石|星位|星相互合|熔炼效果):", "", text)
+    text = re.sub(r"(防御|命中|伤害|气血|速度|敏捷)\|(?=[+-])", r"\1", text)
     if slot == "武器":
         text = re.sub(r"\|([+]\d+)伤害", r"|命中\1伤害", text, count=1)
     if slot == "鞋子":
@@ -54,6 +57,9 @@ def parse(lines):
             break
         if any(x in line for x in ("临时", "已生效", "未生效", "奇袭", ":", "制造者", "套装效果")):
             continue
+        reverse = re.fullmatch(r"([+-]\d+)(" + "|".join(ATTRS) + ")", line)
+        if reverse:
+            line = reverse[2] + reverse[1]
         for m in TOKEN.finditer(line):
             if m.start() and line[m.start()-1] == "时":
                 continue
@@ -65,10 +71,37 @@ def scan(image, engine):
     import cv2
     import numpy as np
     pixels = np.asarray(image.convert("RGB"))[:, :, ::-1].copy()
+    # A contrast pass recovers green text over the translucent tooltip.
+    green = np.clip((pixels[:, :, 1].astype("int16") - 90) * 2, 0, 255).astype("uint8")
+    green = cv2.cvtColor(green, cv2.COLOR_GRAY2BGR)
     if max(image.size) < 900:
         pixels = cv2.resize(pixels, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    lines = [row[1] for row in engine(pixels)[0] or []]
-    return parse(lines)
+        green = cv2.resize(green, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    first, second = [parse([row[1] for row in engine(img)[0] or []]) for img in (pixels, green)]
+    return reconcile(first, second)
+
+
+def reconcile(first, second):
+    """Select one reading per attribute. Never add both scans of the same row."""
+    if not first["name"]:
+        return second
+    result = first.copy()
+    result["slot"] = first["slot"] or second["slot"]
+    result["notes"] += "\n\n增强识别\n" + second["notes"]
+    if first["slot"] and second["slot"] and first["slot"] != second["slot"]:
+        return result
+    groups = {}
+    for reading in (first, second):
+        candidate = {}
+        for line in reading["stats"].splitlines():
+            key = TOKEN.fullmatch(line)[1]
+            candidate.setdefault(key, []).append(line)
+        for key, rows in candidate.items():
+            old = groups.get(key, [])
+            if len(rows) > len(old) and all(rows.count(r) >= old.count(r) for r in old):
+                groups[key] = rows
+    result["stats"] = "\n".join(row for rows in groups.values() for row in rows)
+    return result
 
 
 def values(stats):
