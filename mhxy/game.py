@@ -6,7 +6,12 @@ import os
 from pathlib import Path
 import re
 import sys
+from threading import Thread
+import time
+import logging
 
+from .ocr import create_engine
+from .game_exit import confirm
 from tkinter import filedialog, messagebox, ttk
 
 from .window_path import executable
@@ -62,6 +67,15 @@ def windows():
     return result
 
 
+def request_close(targets, client):
+    sent = set()
+    for hwnd, path in targets.items():
+        if path == client and identity(hwnd) == client:
+            if ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0):
+                sent.add(hwnd)
+    return sent
+
+
 class GameControls:
     def __init__(self, header, status, button):
         self.header = header
@@ -70,6 +84,7 @@ class GameControls:
         self.busy = False
         self.buttons = [
             button(header, "启动设置", self.configure, "#496476"),
+            button(header, "一键退出游戏", self.quit_games, "#944531"),
             button(header, "一键启动", self.launch),
         ]
         for control in self.buttons:
@@ -170,6 +185,75 @@ class GameControls:
             self.state(False, f"已请求平铺 {placed}/{total} 个新窗口，请扫码登录。")
         else:
             self.state(False, f"已检测到 {len(new)}/{total} 个新窗口，请检查游戏启动情况。")
+
+    def quit_games(self):
+        if self.busy or sys.platform != "win32":
+            return
+        try:
+            targets = windows()
+        except OSError as exc:
+            self.state(False, str(exc))
+            return
+        client = self.data.get("client")
+        paths = set(targets.values())
+        if not paths or (client and client not in paths):
+            self.state(False, "未找到匹配的游戏窗口。请检查游戏权限或重新设置启动程序。")
+            return
+        if not client:
+            if len(paths) != 1:
+                self.state(False, "检测到多个游戏安装路径，请只保留要绑定的客户端后重试。")
+                return
+            client = paths.pop()
+            if not messagebox.askyesno("首次确认退出范围",
+                    f"关闭以下程序的全部 {len(targets)} 个游戏窗口？\n{client}\n\n以后点击将直接关闭该路径下的游戏窗口。",
+                    parent=self.header):
+                return
+            if not self.save(dict(self.data, client=client)):
+                return
+        selected = {h: path for h, path in targets.items() if path == client}
+        self.state(True, f"正在退出 {len(selected)} 个窗口，请暂时不要切换窗口。")
+        worker = Thread(target=close_clients, args=(selected, client), daemon=True)
+        worker.start()
+        self.header.after(250, self.check_exit, worker, selected, client)
+
+    def check_exit(self, worker, selected, client):
+        if worker.is_alive():
+            self.header.after(250, self.check_exit, worker, selected, client)
+            return
+        closed = sum(not ctypes.windll.user32.IsWindow(wintypes.HWND(hwnd)) for hwnd in selected)
+        self.state(False, f"已关闭 {closed}/{len(selected)} 个游戏窗口。" +
+                   ("请手动确认剩余窗口，并检查运行权限。" if closed < len(selected) else ""))
+
+
+def close_clients(selected, client):
+    engine = None
+    for hwnd, path in selected.items():
+        try:
+            seen = set()
+            for _ in range(5):
+                role = caption(hwnd)
+                if not role or role in seen or not request_close({hwnd: path}, client):
+                    break
+                seen.add(role)
+                time.sleep(.4)
+                if identity(hwnd) != client:
+                    break
+                if engine is None:
+                    engine = create_engine()
+                if not confirm(hwnd, client, identity, engine):
+                    break
+                # A successful tab exit normally selects the next character.
+                for _ in range(20):
+                    time.sleep(.25)
+                    if identity(hwnd) != client or caption(hwnd) != role:
+                        break
+                if identity(hwnd) != client or caption(hwnd) == role:
+                    break
+                time.sleep(.6)
+        except Exception:
+            logging.exception("无法自动确认游戏退出")
+    time.sleep(1)
+
 
 def layout(area, count):
     left, top, right, bottom = area

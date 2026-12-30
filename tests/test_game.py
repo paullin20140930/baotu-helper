@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from mhxy import game
+from mhxy.game_exit import exit_point
 
 
 @patch("mhxy.game.ttk.Combobox", Mock())
@@ -20,6 +21,15 @@ class GameTests(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.object(game, "SETTINGS", Path(folder)/"game.json"):
             controls.change_count(None)
             self.assertEqual(game.settings()["count"], 3)
+
+    def test_tabs(self):
+        with patch.object(game, "caption", side_effect=["a","b","b","b","a","a","a"]), \
+                patch.object(game, "identity", return_value="game"), \
+                patch.object(game, "request_close", return_value={1}) as close, \
+                patch.object(game, "create_engine"), patch.object(game, "confirm", return_value=True), \
+                patch.object(game.time, "sleep"):
+            game.close_clients({1:"game"}, "game")
+            self.assertEqual(close.call_count, 2)
 
     def test_settings(self):
         controls = game.GameControls(Mock(), Mock(), Mock())
@@ -47,3 +57,26 @@ class GameTests(unittest.TestCase):
         shell.return_value = 5
         controls.start_one(0)
         self.assertEqual(shell.call_count, 4)
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_scope(self, dll):
+        self.assertTrue(game.TITLE.match("梦幻西游 ONLINE - 角色"))
+        self.assertFalse(game.TITLE.match("梦幻西游 聊天窗口"))
+        with patch.object(game, "identity", side_effect=["game", "changed"]):
+            self.assertEqual(game.request_close({1:"game", 2:"other", 3:"game"}, "game"), {1})
+        dll.user32.PostMessageW.assert_called_once()
+        self.assertEqual(dll.user32.PostMessageW.call_args[0][1], 0x10)
+
+    def test_exit_prompt(self):
+        def row(x,y,w,text):
+            return ([[x,y],[x+w,y],[x+w,y+20],[x,y+20]],text,.95)
+        title = row(610,175,125,"你真的确定要退出游戏妈？")
+        merged = row(515,483,244,"退出游戏到主界面继续游戏离线保护")
+        image = Image.new("RGB",(900,600))
+        self.assertIsNone(exit_point([title, merged], image))
+        image.paste("#b41544",(515,483,575,503))
+        self.assertEqual(exit_point([title, merged], image),(545,493))
+        self.assertIsNone(exit_point([merged], image))
+        self.assertIsNone(exit_point([title, merged, merged], image))
+        self.assertEqual(exit_point([title, row(515,483,60,"退出游戏"),
+                                     row(580,483,60,"到主界面")], image),(545,493))
