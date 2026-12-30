@@ -16,7 +16,7 @@ from PIL import ImageGrab, ImageTk
 from .batch import combine, render
 from . import watch
 from .history import History, PERIODS
-from .stall import StallPanel, prices, read_grid
+from .stall import StallPanel, prices, read_inventory
 from ..scan_key import TypingGuard
 from .session import additions, correct, thresholds
 from .report import summaries
@@ -355,12 +355,13 @@ class Market:
         panel = self.panel
         self.reading_grid = True
         panel.names = [""] * 20
+        panel.states = [""] * 20
         panel.update({}, "正在识别物品格…")
         results = Queue()
 
         def read():
             try:
-                results.put((read_grid(image), None))
+                results.put((read_inventory(image), None))
             except Exception as exc:
                 results.put((None, str(exc)))
 
@@ -371,14 +372,15 @@ class Market:
             self.reading_grid = False
             if panel is not self.panel:
                 return
-            names, error = results.get_nowait()
-            if error or not any(names):
-                panel.update({}, error or "已找到物品栏，未读到名称，请检查黄色文字是否清晰")
-                self.status.set(error or "未识别到物品，请重新框选")
+            result, error = results.get_nowait()
+            if error:
+                panel.update({}, error)
+                self.status.set(error)
                 return
-            panel.names = names
+            panel.names, panel.states = result
             self.update_panel()
-            self.status.set(f"我的摊位 · 已识别 {sum(bool(n) for n in names)} 格，悬停浮窗格子查价")
+            self.status.set(f"我的摊位 · 已上架 {panel.states.count('已上架')} 格 · "
+                            f"已识别名称 {sum(map(bool, panel.names))} 格")
 
         Thread(target=read, daemon=True).start()
         self.root.after(50, finish)

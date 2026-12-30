@@ -37,6 +37,7 @@ class StallTests(unittest.TestCase):
         self.assertEqual(quotes["夜战"][0], "148.8888万")
         panel = StallPanel.__new__(StallPanel)
         panel.names = ["夜战", "合纵", "夜战", "冥思"] + [""]*16
+        panel.states = [""]*20
         panel.title, panel.detail = Mock(), Mock()
         panel.cells = [Mock() for _ in range(20)]
         panel.selected = None
@@ -87,3 +88,36 @@ class StallTests(unittest.TestCase):
             self.assertEqual(read_grid(image, engine), (
                 "进击法暴 落岩 鬼魂术 法术连击 吸血 落岩精通 落岩 吸血 强力 冥思 "
                 "魔之心 隐身 火属性吸收 合纵 水攻精通 盾气 魔之心 水属性吸收 夜战 雷属性吸收").split())
+
+
+class ListedTests(unittest.TestCase):
+    sample = Path(__file__).parent / "fixtures/stall/listed.jpg"
+
+    def test_listed_icons_are_skipped(self):
+        from mhxy.market.stall import read_inventory, inventory_region
+        with Image.open(self.sample) as image:
+            grid = inventory_region(image)
+            for frame in (image, grid, grid.resize((510, 408))):
+                engine = Mock(return_value=([], None))
+                names, states = read_inventory(frame, engine)
+                self.assertEqual([i+1 for i, s in enumerate(states) if s == "已上架"],
+                                 [8, 9, 10, 11, 13, 14, 15, 18, 19])
+                self.assertEqual(states[15], "空格")
+                self.assertEqual(states[19], "不可上架")
+                self.assertEqual(states.count(""), 9)
+                self.assertFalse(any(names))
+                self.assertEqual(engine.call_count, 9)
+
+    def test_stall_panel_skips_listed_prices(self):
+        panel = StallPanel.__new__(StallPanel)
+        panel.names = ["吸血", "", "吸血"]
+        panel.states = ["已上架", "", ""]
+        panel.title, panel.detail = Mock(), Mock()
+        panel.cells = [Mock() for _ in panel.names]
+        panel.selected = None
+        quotes = prices([("sell", "吸血", 850000)], (5, 10, 3))
+        panel.update(quotes, "我的摊位")
+        self.assertNotIn("850,000", panel.details[0])
+        self.assertEqual(panel.details[1], "")
+        self.assertEqual(panel.cells[1].configure.call_args.kwargs["text"], "—")
+        self.assertIn("850,000", panel.details[2])

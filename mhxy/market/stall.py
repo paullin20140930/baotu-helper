@@ -44,16 +44,43 @@ def inventory_region(image):
     raise ValueError("未找到物品栏，请框选整个摊位窗口或完整的 5×4 物品格")
 
 
-def read_grid(image, engine=None):
+def classify(tile):
+    """Classify overlays before reading text. Use both the tick and the grey icon."""
+    r, g, b = tile.astype(np.int16).transpose(2, 0, 1)
+    green = (g-r > 45) & (g-b > 45) & (g > 125)
+    white = (r > 210) & (g > 210) & (b > 200)
+    grey = (g < 150) & (abs(r-g) < 20) & (abs(b-g) < 20)
+    if (green[:24, 26:].sum() >= 175 and white[:14, 36:].sum() >= 10
+            and grey[10:43, 7:41].sum() >= 100):
+        return "已上架"
+    y, x = np.indices(g.shape)
+    radius = np.hypot(x-25, y-23)
+    red = (r > 110) & (r-g > 45) & (r-b > 30)
+    if (red[(radius > 17) & (radius < 22)].mean() > .34
+            and red[(radius < 16) & (abs(x+y-48) < 4)].mean() > .50):
+        return "不可上架"
+    if (g[4:47, 4:47] < 130).sum() < 30 and g[4:47, 4:47].mean() > 150:
+        return "空格"
+    return ""
+
+
+def read_inventory(image, engine=None):
     image = inventory_region(image)
     width, height = image.size
-    engine = engine or create_engine()
-    names = []
+    names, states = [], []
+    pixels = np.asarray(image.convert("RGB").resize((255, 204)))
     for i in range(20):
         row, col = divmod(i, 5)
+        tile = pixels[row*51:(row+1)*51, col*51:(col+1)*51]
+        state = classify(tile)
+        states.append(state)
+        if state:
+            names.append("")
+            continue
         box = (round(col*width/5), round((row+.68)*height/4),
                round((col+1)*width/5), round((row+1)*height/4))
         label = image.crop(box).resize((204, 64))
+        engine = engine or create_engine()
         result, _ = engine(label, use_det=False, use_cls=False)
         name = ""
         if result and result[0][1] >= .70:
@@ -61,7 +88,11 @@ def read_grid(image, engine=None):
             if text and all("一" <= c <= "鿿" for c in text):
                 name = ALIASES.get(text, text)
         names.append(name)
-    return names
+    return names, states
+
+
+def read_grid(image, engine=None):
+    return read_inventory(image, engine)[0]
 
 
 def prices(entries, rules):
@@ -107,13 +138,18 @@ class StallPanel:
                                width=52, height=7, wraplength=400, padx=8, pady=6)
         self.detail.pack(fill="x")
         self.names = [""]*20
+        self.states = [""] * 20
         self.selected = None
         self.update({}, "等待框选")
 
     def update(self, quotes, title):
         self.title.configure(text=title)
         self.details = []
-        for cell, name in zip(self.cells, self.names):
+        for cell, name, state in zip(self.cells, self.names, self.states):
+            if state or not name:
+                cell.configure(text=state if state and state != "空格" else "—", fg="#a4b8c4")
+                self.details.append(state + " · 已跳过查价" if state else "")
+                continue
             price, color, detail = quotes.get(name, ("—", "#c6d4de",
                 f"{name} · 暂无报价" if name else "空格或名称未识别"))
             cell.configure(text=f"{name or '—'}\n{price}", fg=color)
