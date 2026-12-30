@@ -97,3 +97,35 @@ class DesktopTests(unittest.TestCase):
         for invalid in [("10", "5", "0"), ("", "5", "0"), ("0", "10", "-1")]:
             with self.assertRaises(ValueError):
                 thresholds(invalid)
+
+
+class ReviewTests(unittest.TestCase):
+    def test_legacy_review_prefills_and_corrects(self):
+        from unittest.mock import Mock
+        from mhxy.market.desktop import Market
+        page = Market.__new__(Market)
+        path = Path("example.png")
+        page.scans = {path: ([("sell", "连击", 850000)], ["第10格 土属性吸收 760000（名称或价格不确定）"])}
+        page.selected = Mock(return_value=(path, 0, True))
+        page.dialog = Mock()
+        page.modify()
+        _, _, fields, submit = page.dialog.call_args.args
+        self.assertEqual(fields, ("出售", "土属性吸收", "760000"))
+        submit(fields)
+        self.assertEqual(page.scans[path][0][-1], ("sell", "土属性吸收", 760000))
+        self.assertFalse(page.scans[path][1])
+
+    def test_preview_failure_keeps_editable_form(self):
+        from unittest.mock import Mock
+        from PIL import Image
+        from mhxy.market import desktop
+        page = desktop.Market.__new__(desktop.Market)
+        page.root = Mock()
+        with patch.object(desktop.tk, "Toplevel"), patch.object(desktop, "ttk") as widgets, \
+                patch.object(desktop.tk, "PhotoImage", side_effect=desktop.tk.TclError("preview")):
+            page.dialog("核对", ("类型", "名称", "价格"), ("出售", "土属性吸收", "798888"),
+                        Mock(), quote=True, preview=Image.new("RGB", (159, 53)))
+            widgets.Combobox.return_value.set.assert_called_once_with("出售")
+            widgets.Entry.return_value.insert.assert_any_call(0, "土属性吸收")
+            widgets.Entry.return_value.insert.assert_any_call(0, "798888")
+            widgets.Button.assert_called_once()

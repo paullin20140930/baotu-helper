@@ -1,5 +1,7 @@
 """Windows desktop interface. All Tk calls stay on the main thread."""
 import os
+import re
+from io import BytesIO
 import ctypes
 from pathlib import Path
 from queue import Empty, Queue
@@ -388,9 +390,6 @@ class Market:
         win.title(title)
         win.transient(self.root.winfo_toplevel())
         win.resizable(False, False)
-        if preview is not None:
-            win.preview = ImageTk.PhotoImage(preview.resize((398, 133)), master=win)
-            ttk.Label(win, image=win.preview).grid(row=0, column=2, rowspan=3, padx=12)
         inputs = []
         for i, (label, value) in enumerate(zip(labels, values)):
             ttk.Label(win, text=label).grid(row=i, column=0, sticky="w", padx=14, pady=9)
@@ -417,6 +416,17 @@ class Market:
         win.bind("<Escape>", lambda _: win.destroy())
         win.grab_set()
         inputs[0].focus_set()
+        if preview is not None:
+            # Native Tk PPM avoids the Pillow ImageTk bridge on packaged Windows.
+            try:
+                data = BytesIO()
+                preview.convert("RGB").resize((398, 133)).save(data, format="PPM")
+                win.preview = tk.PhotoImage(master=win, data=data.getvalue(), format="PPM")
+                label = ttk.Label(win, image=win.preview)
+            except (OSError, ValueError, RuntimeError, tk.TclError):
+                label = ttk.Label(win, text="无法加载预览，请双击原记录查看截图。")
+            label.grid(row=0, column=2, rowspan=3, padx=12)
+        return win
 
     def show_rules(self):
         gap, consider, flat = self.rules
@@ -462,6 +472,12 @@ class Market:
             return
         issue = self.scans[path][1][index] if pending else None
         values = getattr(issue, "fields", ("", "", ""))
+        if pending and not hasattr(issue, "fields"):
+            match = re.match(r"第[0-9]+格 +([^ ]+) +([0-9]+|[?])", issue)
+            if match:
+                sides = {row[0] for row in self.scans[path][0]}
+                side = {("buy",): "求购", ("sell",): "出售"}.get(tuple(sides), "")
+                values = (side, *(v if v != "?" else "" for v in match.groups()))
         if not pending:
             kind, name, price = self.scans[path][0][index]
             values = ("出售" if kind == "sell" else "求购", name, price)

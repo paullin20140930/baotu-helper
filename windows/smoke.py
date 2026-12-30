@@ -1,6 +1,8 @@
 """Run from the extracted MHXY directory with its bundled python.exe."""
 import subprocess
 import tkinter as tk
+from tkinter import ttk
+from PIL import Image
 from pathlib import Path
 from mhxy.desktop import Assistant
 from mhxy.ocr import create_engine
@@ -24,6 +26,14 @@ for name in ("打图", "摆摊", "快捷键"):
         for widget in app.pages[name][0].winfo_children():
             if isinstance(widget, tk.Toplevel):
                 widget.destroy()
+        fields = ("出售", "土属性吸收", "798888")
+        dialog = market.dialog("人工核对", ("类型", "名称", "价格"), fields,
+                               lambda _: None, quote=True, preview=Image.new("RGB", (159, 53)))
+        root.update()
+        assert dialog.preview.width() == 398
+        entries = [w for w in dialog.winfo_children() if isinstance(w, ttk.Entry)]
+        assert tuple(w.get() for w in entries if w.winfo_ismapped()) == fields
+        dialog.destroy()
     app.show("首页")
     root.update()
     if name == "摆摊":
