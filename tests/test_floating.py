@@ -68,19 +68,24 @@ class FloatingTests(unittest.TestCase):
     def test_notice_expires_without_hotkeys(self):
         f = Floating.__new__(Floating)
         f.last = None
-        f.window, f.hot, f.market, f.yacha, f.notice = (Mock() for _ in range(5))
+        f.window, f.hot, f.market, f.yacha, f.notice, f.spawn = (Mock() for _ in range(6))
         page = SimpleNamespace(target=(1, 2), area=(0, 0, 1024, 768),
                                notice_text="22:31  花果山", notice_until=130)
         f.app = SimpleNamespace(active="梦魇夜叉", pages={"梦魇夜叉": (None, page)},
                                 hotkeys_running=lambda: False, root=Mock())
+        f.app.spawns = SimpleNamespace(display=lambda: "妖王 · 小西天")
         with patch("mhxy.floating.time.monotonic", return_value=129):
             f.refresh()
         f.notice.pack.assert_called_once()
         self.assertEqual(f.notice.configure.call_args.kwargs["text"], page.notice_text)
         with patch("mhxy.floating.time.monotonic", return_value=130):
             f.refresh()
-        self.assertIsNone(f.last[-1])
+        self.assertIsNone(f.last[3])
+        f.spawn.pack.assert_called()
         f.notice.pack.assert_called_once()
         f.app.active = "首页"
+        f.refresh()
+        f.window.withdraw.assert_not_called()
+        f.app.spawns.display = lambda: ""
         f.refresh()
         f.window.withdraw.assert_called_once()

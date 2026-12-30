@@ -60,8 +60,8 @@ class Assistant:
         footer = tk.Frame(area, bg=BG)
         footer.pack(side="bottom", fill="x")
         self.updates = Updates(self, BASE, footer)
-        label(area, "切换功能会停止当前页的监控，已启动的快捷键会继续运行。", 10, MUTED
-              ).pack(side="bottom", anchor="w", pady=(6, 0))
+        from .spawn_ui import SpawnAlerts
+        self.spawns = SpawnAlerts(self.root, area)
         grid = tk.Frame(area, bg=BG)
         grid.pack(fill="both", expand=True)
         grid.grid_propagate(False)
@@ -179,6 +179,8 @@ class Assistant:
                 self.show("首页")
                 self.restore_hotkeys(mode)
                 raise
+            if hasattr(self, "spawns"):
+                self.spawns.close()
             self.root.destroy()
             return True
 

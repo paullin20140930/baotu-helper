@@ -48,6 +48,8 @@ class Floating:
         self.hot = self.row(self.toggle_hot)
         self.market = self.row(self.toggle_market)
         self.yacha = self.row(None)
+        self.spawn = self.row(app.spawns.show_history)
+        self.spawn.configure(wraplength=190, fg="#ffea87")
         self.notice = self.row(None)
         self.notice.configure(wraplength=190)
         self.last = None
@@ -95,12 +97,13 @@ class Floating:
         status = ("夜叉监控中" if page.area else "夜叉等待游戏前台") if monitoring else None
         notice = page.notice_text if monitoring and time.monotonic() < page.notice_until else None
         state = (hot.status.cget("text") if hot else None,
-                 bool(market.watcher) if market else None, status, notice)
+                 bool(market.watcher) if market else None, status, notice, app.spawns.display())
         if state != self.last:
             self.last = state
             self.hot.pack_forget()
             self.market.pack_forget()
             self.yacha.pack_forget()
+            self.spawn.pack_forget()
             self.notice.pack_forget()
             if hot:
                 self.hot.configure(text=state[0] + "  ·  Esc", fg="#d7e3eb"
@@ -116,7 +119,10 @@ class Floating:
                 if notice:
                     self.notice.configure(text=notice, fg="#ffea87")
                     self.notice.pack()
-            if hot or market or monitoring:
+            if state[4]:
+                self.spawn.configure(text=state[4])
+                self.spawn.pack()
+            if hot or market or monitoring or state[4]:
                 if not self.window.winfo_ismapped():
                     self.window.deiconify()
                     self.window.update_idletasks()

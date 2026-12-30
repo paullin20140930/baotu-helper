@@ -1,0 +1,124 @@
+"""Read star and demon king spawn notices from the visible system channel."""
+from collections import OrderedDict
+import re
+import unicodedata
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from .baotu.locations import GOLDEN_LOCATIONS
+from .notice import SPELLINGS
+
+STAR, KING = "星宿", "妖王"
+MAPS = set(GOLDEN_LOCATIONS) | set("""
+龙宫 蓬莱仙岛 月宫 天宫 方寸山 解阳山 子母河底 长寿村 魔王寨 大唐官府 化生寺
+盘丝岭 阴曹地府 地府 女娲神迹 小西天 小雷音寺 碗子山 波月洞 比丘国 柳林坡
+蟠桃园 东海岩洞 海底迷宫 墨家禁地 无名鬼蜮 无底洞 凌波城 丝绸之路 神木林
+""".split())
+ALIASES = dict(SPELLINGS, 建业城="建邺城", 傲来囯="傲来国", 女娲神蹟="女娲神迹")
+for cave in ("龙窟", "凤巢", "地狱迷宫"):
+    for i, digit in enumerate("一二三四五六七", 1):
+        name = cave + digit + "层"
+        MAPS.add(name)
+        ALIASES[cave + str(i) + "层"] = name
+LOCATION = re.compile("|".join(sorted(MAPS | set(ALIASES), key=len, reverse=True)))
+STAR_START = re.compile(r"传说中的(?:二十八|28)星|(?:二十八|28)星宿.{0,12}(?:凡间|下凡|降临|有缘人)")
+KING_START = re.compile(r"妖王(?:气得|气的|正在|出世|降临|出现|脑袋|的元神)|三界妖王|放出(?:了)?妖王")
+STOP = re.compile(r"系统|迎接他|各路英雄|天地为之|寻[衅畔]闹事|[！!。]")
+
+
+def parse_notice(text):
+    text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+    start = STAR_START.search(text)
+    if start:
+        kind = STAR
+    else:
+        start = KING_START.search(text)
+        if not start:
+            return None
+        kind = KING
+    tail = STOP.split(text[start.start():start.end()+120], maxsplit=1)[0]
+    if kind == KING:
+        tail = re.split(r"正在|降临[于於到]?|出现在", tail)[-1]
+    found = [m.group() for m in LOCATION.finditer(tail)]
+    maps = tuple(dict.fromkeys(ALIASES.get(n, n) for n in found))
+    return kind, maps or ("地点待确认",)
+
+
+def enabled_at(kinds, when):
+    return {kind for kind in kinds if kind == KING or when.minute < 2}
+
+
+def messages(rgb):
+    """Split at the red system badges, retaining wrapped lines of each notice."""
+    rgb = np.ascontiguousarray(rgb[:, :, :3])
+    left = rgb[:, :44].astype(np.int16)
+    red = (left[:, :, 0] > 95) & (left[:, :, 0] - left[:, :, 1:].max(axis=2) > 38)
+    rows = np.flatnonzero(red.sum(axis=1) >= 6)
+    if not len(rows):
+        return
+    starts = [max(0, int(run[0])-4) for run in np.split(rows, np.where(np.diff(rows) > 2)[0]+1)
+              if len(run) >= 6 and run[-1]-run[0] <= 23]
+    for top, bottom in zip(starts, starts[1:] + [len(rgb)]):
+        block = rgb[top:min(top+108, bottom)]
+        if len(block) >= 15:
+            yield block
+
+
+class Reader:
+    def __init__(self, engine):
+        self.engine = engine
+        self.cache = OrderedDict()
+        self.seen = {}
+        self.initial = True
+        self.baseline = set()
+
+    def read(self, block):
+        # Extract bright character rows independently of the moving chat background.
+        ink = block[:, :, 1:3].max(axis=2) > 168
+        idx = np.flatnonzero(ink.sum(axis=1) > 5)
+        text = ""
+        for j, rows in enumerate(np.split(idx, np.where(np.diff(idx) > 1)[0]+1)):
+            if len(rows) < 6:
+                continue
+            strip = block[max(0, rows[0]-1):rows[-1]+2, 38 if j == 0 else 0:]
+            text += self.line(strip)
+        return parse_notice(text)
+
+    def line(self, block):
+        # Keep at most a few recent text hashes. Never write the chat to disk.
+        key = hash((block.shape, np.packbits(block > 168).tobytes()))
+        if key not in self.cache:
+            image = Image.fromarray(block)
+            rows, _ = self.engine(image.resize((image.width*2, image.height*2)), use_det=False, use_cls=False)
+            self.cache[key] = rows[0][0] if rows and rows[0][1] >= .45 else ""
+            if len(self.cache) > 96:
+                self.cache.popitem(last=False)
+        return self.cache[key]
+
+    def update(self, rgb, kinds, when, now, preview=False):
+        allowed = set(kinds) if preview else enabled_at(kinds, when)
+        if not allowed and not (STAR in kinds and when.minute == 59 and when.second >= 50):
+            return []
+        fresh = []
+        self.seen = {k: t for k, t in self.seen.items() if now-t < 60}
+        visible = set()
+        for block in messages(rgb):
+            signature = hash(np.packbits(block[:15, 38:] > 168).tobytes())
+            visible.add(signature)
+            if not preview and (self.initial or signature in self.baseline or not allowed):
+                continue
+            event = self.read(block)
+            if not event or event[0] not in allowed:
+                continue
+            if preview or (not self.initial and event not in self.seen):
+                if event not in fresh:
+                    fresh.append(event)
+            self.seen[event] = now
+        if self.initial or not allowed:
+            self.baseline = visible
+        else:
+            self.baseline.intersection_update(visible)
+        self.initial = False
+        return fresh
