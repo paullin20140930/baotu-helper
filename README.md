@@ -1,6 +1,6 @@
-# 梦幻助手 · Windows 三合一版
+# 梦幻助手 · Windows 集成版
 
-**[下载 MHXY-Win7-x64.zip](https://github.com/paullin20140930/baotu-helper/releases/latest/download/MHXY-Win7-x64.zip)**（约 96 MB）。也可在 [Releases](https://github.com/paullin20140930/baotu-helper/releases) 的 Assets 下选择这个文件，避免下载源码包。适用于 Windows 7 SP1 64 位环境，打图、摆摊、快捷键共用一个软件窗口。
+**[下载 MHXY-Win7-x64.zip](https://github.com/paullin20140930/baotu-helper/releases/latest/download/MHXY-Win7-x64.zip)**（约 96 MB）。也可在 [Releases](https://github.com/paullin20140930/baotu-helper/releases) 的 Assets 下选择这个文件，避免下载源码包。适用于 Windows 7 SP1 64 位环境，打图、摆摊、梦魇夜叉、快捷键共用一个软件窗口。
 
 ## 第一次使用
 
@@ -13,11 +13,19 @@
 | --- | --- |
 | 打图 | 点「开始扫描」，切回游戏，将鼠标放在宝图上，开启大写锁定后单按 S。空格跳过、U 撤销、E 选择正确地图、N 换包、P 查看分组。按 Q 结束本轮（未启动快捷键时也可以按 Esc），在软件目录保存 JSON 并打开临时 TXT。临时 TXT 在退出软件时删除。 |
 | 摆摊 | 首次选择目录，切回游戏，开启大写锁定后单按 S，拖动框选后松开即自动保存并识别。双击明细可查看原图，支持修正单价和调整比价规则。退出前导出报告。 |
+| 梦魇夜叉 | 切回游戏后查找黄色名牌，红框和响铃提醒，手动操作。 |
 | 快捷键 | 点「启动快捷键」，按 Esc 暂停或恢复。1、2 对应 Alt+Q、Alt+D，3 组队，4 定位首个选项。即使快捷键已暂停，Esc 仍用于恢复快捷键。输入价格或聊天前请先暂停。 |
 
 **打图与摆摊共用一个截图键。** 在 Windows 开启 Caps Lock（大写锁定）后，松开其他键，单按 S。关闭 Caps Lock 即可正常输入小写 s，不必停止目录监控。Shift + S、Ctrl + S 等组合键不会截图。
 
-### 三合一版悬浮窗和 Esc
+### 梦魇夜叉
+
+1. 看到系统公告后自行进入对应场景。进入「梦魇夜叉」，点击「开始监控」，在 3 秒倒计时内切回游戏。程序绑定倒计时结束时的前台窗口，请确保选对窗口。
+2. 发现疑似「梦魇夜叉」黄色名牌时，红框跟随文字，默认响铃一次。目标消失超过 1.5 秒后再次发现才重新响铃。可取消勾选「发现时响铃」。自行移动鼠标、点击和选择对话。
+3. 切到其他窗口暂停，回到原窗口继续。点「停止」或返回首页结束监控。切换角色窗口需重新绑定。画面在本机处理，不保存监控截图。
+4. 「测试截图」可打开已有图片查看标记。小字、遮挡、聊天文字和相似名称可能造成误报或漏报。页面毫秒数仅指抓帧和识别耗时。实时辅助可能受到游戏规则限制，请先确认允许使用。
+
+### 集成版悬浮窗和 Esc
 
 - 启动快捷键或进入摆摊页后，置顶浮窗显示相应状态。按住任意一行拖动可以移动，单击该行切换对应开关。绿色表示开启，红色表示暂停。最小化助手后仍可操作。
 - **短按 Esc** 暂停或恢复已经启动的快捷键。**在摆摊页长按 Esc 满 1 秒** 等同点击「暂停监控 / 开始监控」，按住不放只切换一次。未启动快捷键时也能长按切换监控。框选过程中 Esc 只取消截图。
@@ -51,7 +59,7 @@
 
 ## 摆摊独立版（Windows 7 64 位）
 
-以下安装步骤仅适用于旧版 Market-Win7-x64.zip。三合一版使用上面的 EXE 即可。
+以下安装步骤仅适用于旧版 Market-Win7-x64.zip。集成版使用上面的 EXE 即可。
 
 ### 首次启动
 
@@ -205,8 +213,8 @@ py Mhxy_Baotu_Helper.py
 
 安装依赖后运行 `python -m unittest discover -v`。测试使用模拟 OCR 和临时模板目录，无需启动游戏或授权录屏。
 
-## 发布三合一版
+## 发布集成版
 
-将 `windows/VERSION` 中的版本号更新为新的三段数字（例如 `1.0.1`），随代码一起推送到 `main`。普通代码推送不会创建版本。三合一 ZIP 不提交到 Git。
+将 `windows/VERSION` 中的版本号更新为新的三段数字（例如 `1.0.1`），随代码一起推送到 `main`。普通代码推送不会创建版本。集成版 ZIP 不提交到 Git。
 
-[Windows assistant release](https://github.com/paullin20140930/baotu-helper/actions/workflows/assistant.yml) 会构建便携包，在 Windows 上打开三个页面并检查 OCR 和快捷键自检，成功后将同一份 ZIP 发布到 GitHub Releases。需要启用 GitHub Actions 并允许发布任务写入仓库内容。失败后可在 Actions 页面重新运行或从 main 手动触发，不会覆盖已发布版本。
+[Windows assistant release](https://github.com/paullin20140930/baotu-helper/actions/workflows/assistant.yml) 会构建便携包，在 Windows 上打开四个页面并检查 OCR 和快捷键自检，成功后将同一份 ZIP 发布到 GitHub Releases。需要启用 GitHub Actions 并允许发布任务写入仓库内容。失败后可在 Actions 页面重新运行或从 main 手动触发，不会覆盖已发布版本。

@@ -13,7 +13,7 @@ from mhxy.baotu.scanner import BaotuScanner
 root = tk.Tk()
 root.iconbitmap(default=str(Path("windows/assistant.ico").resolve()))
 app = Assistant(root)
-for name in ("打图", "摆摊", "快捷键"):
+for name in ("打图", "摆摊", "梦魇夜叉", "快捷键"):
     app.show(name)
     root.update()
     assert app.pages[name][0].winfo_ismapped()
@@ -50,7 +50,14 @@ for name in ("打图", "摆摊", "快捷键"):
         entries = [w for w in dialog.winfo_children() if isinstance(w, ttk.Entry)]
         assert tuple(w.get() for w in entries if w.winfo_ismapped()) == fields
         dialog.destroy()
+    if name == "梦魇夜叉":
+        yacha = app.pages[name][1]
+        yacha.mark((10, 10, 400, 300), [(120, 100, 60, 16)])
+        root.update()
+        assert yacha.overlay.winfo_ismapped()
     app.show("首页")
+    if name == "梦魇夜叉":
+        assert yacha.overlay is None
     root.update()
     if name == "摆摊":
         assert not market.active and market.key_timer is None and market.watch_timer is None
