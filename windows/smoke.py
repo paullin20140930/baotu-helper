@@ -57,6 +57,9 @@ for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
         dialog.destroy()
     if name in ("梦魇夜叉", "天地"):
         yacha = app.pages[name][1]
+        if name == "梦魇夜叉":
+            from mhxy.notice import Notices
+            assert Notices(None).phrase.size and yacha.chat.get()
         if name == "天地":
             from mhxy.tiandi import Tiandi
             assert Tiandi().glyphs["di"].shape == (16, 16)

@@ -1,0 +1,85 @@
+import os
+from pathlib import Path
+from queue import Queue
+from threading import Event
+import unittest
+from unittest.mock import Mock
+
+import numpy as np
+from PIL import Image
+
+from mhxy.notice import Notices, map_name, font_templates
+from mhxy.yacha_desktop import Yacha, observe
+
+SAMPLE = Path(__file__).resolve().parents[1] / "{3B982B15-CD95-484C-B8B9-4237D16D2A59}.png.jpg"
+
+
+class NoticeTests(unittest.TestCase):
+    def setUp(self):
+        with Image.open(SAMPLE) as image:
+            self.chat = np.array(image)[:, :324]
+        self.reader = Notices(Mock(return_value=([["花果山，三", .97]], None)))
+
+    def test_baseline_scroll_and_new_spawn(self):
+        first = self.chat.copy()
+        first[390:480] = 0
+        self.assertEqual(self.reader.update(first, 0), [])
+        self.assertEqual(self.reader.update(self.chat, .1), ["花果山"])
+        self.assertEqual(self.reader.update(self.chat[90:], .2), [])
+        self.assertEqual(self.reader.update(first, .3), [])
+        self.assertEqual(self.reader.update(self.chat, .4), [])
+        self.reader.engine.assert_not_called()
+
+    def test_real_red_templates_without_ocr(self):
+        self.assertEqual(self.reader.update(self.chat, 0, screenshot=True), ["大唐境外", "花果山"])
+        self.reader.engine.assert_not_called()
+
+    def test_only_yacha_maps(self):
+        for text, expected in [("北俱芦州", "北俱芦洲"), ("北俱庐洲", "北俱芦洲"),
+                               ("大唐境处，三", "大唐境外"), ("长寿郊处", "长寿郊外"),
+                               ("花 果 山", "花果山"), ("大唐国境", None), ("长寿村", None)]:
+            self.assertEqual(map_name(text), expected)
+        self.assertEqual(font_templates("unavailable-font-123.ttc"), {})
+
+    def test_fallback(self):
+        self.reader.templates.clear()
+        self.reader.engine.side_effect = [([["北俱芦州", .91]], None), ([["长寿郊处", .93]], None)]
+        self.assertEqual(self.reader.update(self.chat, 0, screenshot=True), ["北俱芦洲", "长寿郊外"])
+
+    def test_no_red_no_notice(self):
+        image = self.chat.copy()
+        image[:, 130:185] = 0
+        self.assertFalse(self.reader.update(image, 0, screenshot=True))
+
+    def test_unknown_location_still_alerts(self):
+        self.reader.templates.clear()
+        self.reader.engine.return_value = ([], None)
+        self.reader.update(self.chat[:200], 0)
+        self.assertEqual(self.reader.update(self.chat, .2), ["地点待确认"]*2)
+
+    def test_separate_messages_same_location(self):
+        frame = self.chat.copy()
+        frame[325:342] = frame[414:431]
+        self.reader.update(frame[:200], 0)
+        self.assertEqual(self.reader.update(frame, .1), ["花果山"]*2)
+        self.assertFalse(self.reader.update(frame[120:], .2))
+
+    def test_history_and_sound(self):
+        page = Yacha.__new__(Yacha)
+        page.history, page.banners = [], []
+        page.recent, page.play_sound, page.sound = Mock(), Mock(), Mock()
+        page.record_notice(["大唐境外", "花果山"], True)
+        page.play_sound.assert_called_once()
+        page.sound.get.return_value = False
+        page.record_notice(["长寿郊外", "北俱芦洲"], True)
+        self.assertEqual(len(page.history), 3)
+        self.assertIn("北俱芦洲", page.history[0])
+        page.play_sound.assert_called_once()
+
+    @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
+    def test_real_screenshot(self):
+        events = Queue()
+        observe(Event(), events, None, SAMPLE, "梦魇夜叉", chat=True)
+        event = events.get_nowait()
+        self.assertEqual(event[0], "image")
+        self.assertEqual(event[4], ["大唐境外", "花果山"])

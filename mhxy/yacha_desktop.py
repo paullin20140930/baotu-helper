@@ -6,7 +6,7 @@ from pathlib import Path
 from queue import Empty, Queue
 import sys
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, strftime
 import tkinter as tk
 from tkinter import filedialog
 
@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
+from .notice import Notices, chat_area
 from .markers import Markers, bounds
 from .ocr import create_engine
 from .tiandi import Tiandi
@@ -43,14 +44,34 @@ def region(target):
     return origin.x, origin.y, rect.right, rect.bottom
 
 
-def observe(stop, events, target, path, mode, filters=()):
+def watch_chat(stop, events, target):
+    try:
+        import mss
+        notices = Notices(create_engine())
+        with mss.mss() as screen:
+            while not stop.is_set():
+                area = region(target)
+                if area:
+                    x, y, w, h = chat_area(area)
+                    shot = screen.grab(dict(left=x, top=y, width=w, height=h))
+                    rgb = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2RGB)
+                    maps = notices.update(rgb, monotonic())
+                    if maps:
+                        events.put(("notice", maps))
+                stop.wait(.08)
+    except Exception as exc:
+        events.put(("chat_error", str(exc)))
+
+
+def observe(stop, events, target, path, mode, filters=(), chat=False):
     try:
         detector = Tiandi(*filters) if mode == "天地" else Detector(create_engine())
         if path:
             with Image.open(path) as image:
                 frame = image.convert("RGB")
             hits = detector.detect(np.asarray(frame), limit=None)
-            events.put(("image", frame, hits, getattr(detector, "names", [])))
+            maps = Notices(detector.engine).update(np.asarray(frame), monotonic(), screenshot=True) if chat else []
+            events.put(("image", frame, hits, getattr(detector, "names", []), maps))
             return
         import mss
         with mss.mss() as screen:
@@ -93,7 +114,15 @@ class Yacha:
         button(bar, "试听", self.play_sound, MUTED).pack(side="left", padx=6)
         self.audio_status = label(bar, "", 10, MUTED)
         self.audio_status.pack(side="left")
+        self.history = []
+        self.chat = tk.BooleanVar(value=mode == "梦魇夜叉")
         self.options = []
+        if mode == "梦魇夜叉":
+            option = tk.Checkbutton(bar, text="系统公告提醒", variable=self.chat, bg=BG)
+            option.pack(side="left")
+            self.options.append(option)
+            self.recent = label(frame, "公告记录 · 暂无", 10, JADE)
+            self.recent.pack(anchor="w", padx=22, pady=4)
         if mode == "天地":
             filters = tk.Frame(frame, bg=BG)
             filters.pack(fill="x", padx=22, pady=(0, 10))
@@ -105,7 +134,7 @@ class Yacha:
                 self.options.append(option)
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
-        label(frame, "开始后请在 3 秒内切回游戏。仅识别前台窗口的黄色名牌，切走自动暂停。", 10, MUTED).pack(anchor="w", padx=22, pady=6)
+        label(frame, "开始后请在 3 秒内切回游戏。监控前台游戏窗口，切走自动暂停。", 10, MUTED).pack(anchor="w", padx=22, pady=6)
         self.preview = label(frame, "", 14, MUTED)
         self.preview.pack(expand=True, fill="both", padx=22, pady=12)
         self.leave()
@@ -167,6 +196,8 @@ class Yacha:
                 return
             for option in self.options:
                 option.configure(state="disabled")
+        if self.chat.get():
+            self.options[0].configure(state="disabled")
         self.stop_event = Event()
         self.events = Queue()
         self.alerts = Alerts()
@@ -189,8 +220,21 @@ class Yacha:
                 self.status.configure(text="没有选中外部窗口，请重新开始并切回游戏。")
                 return
         self.status.configure(text="正在加载本地识别模型…")
-        Thread(target=observe, args=(self.stop_event, self.events, self.target, path, self.mode, self.filters), daemon=True).start()
+        if self.chat.get() and not path:
+            Thread(target=watch_chat, args=(self.stop_event, self.events, self.target), daemon=True).start()
+        Thread(target=observe, args=(self.stop_event, self.events, self.target, path,
+                                     self.mode, self.filters, self.chat.get()), daemon=True).start()
         self.poll()
+
+    def record_notice(self, maps, live):
+        stamp = strftime("%H:%M:%S") if live else "截图"
+        self.history = ([f"{stamp} {name}" for name in reversed(maps)] + self.history)[:3]
+        self.recent.configure(text="夜叉公告 · " + "    |    ".join(self.history))
+        if live:
+            expiry = monotonic() + 10
+            self.banners = (self.banners + [(expiry, name) for name in maps])[-3:]
+        if self.sound.get():
+            self.play_sound()
 
     def poll(self):
         self.timer = None
@@ -207,10 +251,18 @@ class Yacha:
                 return
             if event[0] == "image":
                 self.leave()
-                self.show_image(*event[1:])
-                self.notify(event[2])
+                self.show_image(*event[1:4])
+                if len(event) > 4 and event[4]:
+                    self.record_notice(event[4], False)
+                else:
+                    self.notify(event[2])
                 return
-            if event[0] == "idle" or region(self.target) != event[1]:
+            if event[0] == "notice":
+                self.area = region(self.target)
+                self.record_notice(event[1], True)
+            elif event[0] == "chat_error":
+                self.recent.configure(text="公告监控失败：" + event[1])
+            elif event[0] == "idle" or region(self.target) != event[1]:
                 self.clear_marks()
                 self.status.configure(text="已暂停 · 切回绑定窗口后自动继续")
             else:
@@ -222,14 +274,20 @@ class Yacha:
                 self.notify(hits)
         if self.area:
             visible = self.markers.visible(monotonic())
-            if visible != self.drawn:
-                self.drawn = visible
+            now = monotonic()
+            self.banners = [(end, name) for end, name in self.banners if end > now]
+            self.banner = ("夜叉刷新  ·  " + "、".join(name for _, name in self.banners)
+                           if self.banners else "")
+            if (visible, self.banner) != self.drawn:
+                self.drawn = (visible, self.banner)
                 self.mark(self.area, [v[0] for v in visible], [v[1] for v in visible],
                           [v[2] for v in visible])
         self.timer = self.frame.after(15, self.poll)
 
     def clear_marks(self):
         self.area = None
+        self.banner = ""
+        self.banners = []
         self.drawn = []
         self.markers = Markers()
         if self.overlay:
@@ -249,7 +307,7 @@ class Yacha:
         self.status.configure(text=f"截图测试 · {self.describe_hits(hits, names)}")
 
     def mark(self, area, hits, names=(), pulses=()):
-        if not hits:
+        if not hits and not self.banner:
             if self.overlay:
                 self.overlay.withdraw()
             return
@@ -269,6 +327,12 @@ class Yacha:
         x0, y0, width, height = area
         self.overlay.geometry(f"{width}x{height}+{x0}+{y0}")
         self.canvas.delete("all")
+        if self.banner:
+            text = self.canvas.create_text(width//2, 84, text=self.banner, fill="#ffea87",
+                                           font=("Microsoft YaHei UI", 17, "bold"))
+            a, b, c, d = self.canvas.bbox(text)
+            bg = self.canvas.create_rectangle(a-16, b-8, c+16, d+8, fill="#142a39", outline="#ffbd44")
+            self.canvas.tag_lower(bg, text)
         for i, (x, y, w, h) in enumerate(hits):
             if names and names[i]:
                 self.canvas.create_text(x, y+h+7, text=names[i], anchor="nw",
