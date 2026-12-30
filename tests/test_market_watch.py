@@ -103,6 +103,8 @@ class MarketWatchTests(unittest.TestCase):
         page.root.grab_current.return_value = None
         page.watcher = watch.FolderWatch(self.folder)
         page.directory_path, page.capture_events = self.folder, Queue()
+        from datetime import date
+        page.today = date.today()
         page.start = Mock()
         dll.user32.GetSystemMetrics.return_value = 0
         frame = Image.new("RGB", (400, 300), "white")

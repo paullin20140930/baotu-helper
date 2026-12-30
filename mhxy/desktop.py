@@ -123,12 +123,9 @@ class Assistant:
     def close(self, update_work=None):
         if self.updates.installing:
             return False
-        if update_work and "摆摊" in self.pages and self.pages["摆摊"][1].busy:
-            messagebox.showinfo("更新", "摆摊正在扫描，请完成后再更新。")
+        if "摆摊" in self.pages and self.pages["摆摊"][1].busy:
+            messagebox.showinfo("摆摊", "正在扫描并保存行情，请稍后再退出或更新。")
             return False
-        if "摆摊" in self.pages and self.pages["摆摊"][1].scans:
-            if not messagebox.askyesno("退出梦幻助手", "摆摊记录将清空，尚未导出的修正会丢失。确认退出？"):
-                return
         if "打图" in self.pages:
             treasure = self.pages["打图"][1]
             if treasure.busy or treasure.editing:

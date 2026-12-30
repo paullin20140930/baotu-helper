@@ -29,6 +29,8 @@ for name in ("打图", "摆摊", "梦魇夜叉", "天地", "快捷键"):
         market.directory_path = Path("Samples").resolve()
         market.begin_watch()
         assert market.watcher is not None and market.key_timer is not None
+        assert market.period.get() == "近 7 天"
+        assert market.history.file.is_file()
         def wait_for(condition):
             deadline = time.monotonic() + 8
             while not condition():

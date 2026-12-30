@@ -106,12 +106,14 @@ class ReviewTests(unittest.TestCase):
         page = Market.__new__(Market)
         path = Path("example.png")
         page.scans = {path: ([("sell", "连击", 850000)], ["第10格 土属性吸收 760000（名称或价格不确定）"])}
+        page.history, page.directory_path, page.known = Mock(), path.parent, {path: b"hash"}
         page.selected = Mock(return_value=(path, 0, True))
         page.dialog = Mock()
         page.modify()
         _, _, fields, submit = page.dialog.call_args.args
         self.assertEqual(fields, ("出售", "土属性吸收", "760000"))
         submit(fields)
+        page.history.edit.assert_called_once_with(path.parent, b"hash", page.scans[path])
         self.assertEqual(page.scans[path][0][-1], ("sell", "土属性吸收", 760000))
         self.assertFalse(page.scans[path][1])
 

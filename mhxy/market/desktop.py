@@ -1,5 +1,7 @@
 """Windows desktop interface. All Tk calls stay on the main thread."""
 import os
+import sqlite3
+from datetime import date
 import re
 from io import BytesIO
 import ctypes
@@ -13,6 +15,7 @@ from PIL import ImageGrab, ImageTk
 
 from .batch import combine, render
 from . import watch
+from .history import History, PERIODS
 from .stall import StallPanel, prices, read_grid
 from ..scan_key import TypingGuard
 from .session import additions, correct, thresholds
@@ -72,6 +75,10 @@ class Market:
         controls.pack(fill="x", padx=18, pady=(0, 10))
         self.own = ttk.Button(controls, text="我的摊位", command=self.toggle_panel)
         self.own.pack(side="right")
+        self.period = ttk.Combobox(controls, values=tuple(PERIODS), state="readonly", width=10)
+        self.period.set("近 7 天")
+        self.period.pack(side="right", padx=8)
+        self.period.bind("<<ComboboxSelected>>", lambda _: self.restore())
         self.info = tk.StringVar()
         ttk.Label(controls, textvariable=self.info, foreground="#08766e").pack(side="left", fill="x", expand=True)
         controls = ttk.Frame(root)
@@ -82,7 +89,7 @@ class Market:
         ttk.Label(controls, text="搜索物品").pack(side="right")
         self.settings = ttk.Button(controls, text="比价设置", command=self.configure)
         self.settings.pack(side="left", padx=4)
-        self.clear = ttk.Button(controls, text="清空", command=self.reset)
+        self.clear = ttk.Button(controls, text="清空范围", command=self.reset)
         self.clear.pack(side="left")
         self.scans, self.known = {}, {}
         self.rules = (5, 10, 3)
@@ -107,14 +114,24 @@ class Market:
         self.remove.pack(side="right", padx=6)
         ttk.Label(bottom, text="一张图算一个摊主。同种物品取最低售价、最高求购价。双击查看原图。").pack(side="left")
 
+        self.history = History(watch.SETTINGS.with_name("market.db"))
         self.directory_path, self.box, self.program = watch.load_settings()
         self.watcher = self.key_timer = self.watch_timer = None
         self.busy = self.active = self.paused = False
         self.capture_events = Queue()
+        self.today = date.today()
         self.last_key = False
         self.describe()
         if not embedded:
+            root.protocol("WM_DELETE_WINDOW", self.close)
             self.enter()
+
+    def close(self):
+        if self.busy:
+            messagebox.showinfo("摆摊", "正在扫描并保存行情，请稍后再退出。")
+            return
+        self.leave()
+        self.root.destroy()
 
     def grid(self, title, columns):
         frame = ttk.Frame(self.tabs)
@@ -151,10 +168,25 @@ class Market:
             area += " · " + Path(self.program).name
         self.info.set(f"{mode}   |   {area}   |   {self.directory_path}")
 
+    def restore(self):
+        if not self.directory_path or self.busy:
+            return
+        self.today = date.today()
+        self.known, self.scans = self.history.load(self.directory_path, PERIODS[self.period.get()], self.today)
+        self.refresh_history()
+
+    def refresh_history(self):
+        self.recalculate()
+        self.export.configure(state="normal" if self.scans else "disabled")
+        if len(self.known) > len(self.scans):
+            self.status.set(self.status.get() + f" · 另有 {len(self.known)-len(self.scans)} 张在时间范围外")
+
     def enter(self):
         self.active = True
         if not self.paused and self.directory_path:
             self.begin_watch()
+        else:
+            self.restore()
 
     def leave(self):
         self.active = False
@@ -178,8 +210,11 @@ class Market:
             self.directory()
             return
         try:
+            self.restore()
             self.watcher = watch.FolderWatch(self.directory_path)
-        except OSError as exc:
+            self.history.restore_watch(self.directory_path, self.watcher)
+        except (OSError, sqlite3.Error) as exc:
+            self.watcher = None
             self.status.set(f"无法监控，请重新选择目录：{exc}")
             return
         self.paused = False
@@ -202,7 +237,7 @@ class Market:
             self.directory_path = Path(path).resolve()
             self.begin_watch()
             self.remember()
-            if self.watcher:
+            if self.watcher and not self.known:
                 self.status.set("已开始监控新增截图。已有图片请点「手动扫描」。")
 
     def remember(self):
@@ -245,8 +280,10 @@ class Market:
         if self.panel:
             entries = self.result[0] if self.result else []
             title = "我的摊位 · 大写 S 框选整个摊位窗口"
+            title += " · " + self.period.get()
             if not entries:
-                title = "暂无行情 · 请先采集或点「手动扫描」"
+                title = ("暂无近期行情 · 可切换到「全部历史」" if self.known and not self.scans
+                         else "暂无行情 · 请先采集或点「手动扫描」")
             self.panel.update(prices(entries, self.rules), title)
 
     def scan_grid(self, image):
@@ -393,6 +430,8 @@ class Market:
             return
         if not self.busy and not self.root.grab_current():
             try:
+                if self.today != date.today():
+                    self.restore()
                 ready = self.watcher.ready()
                 if ready:
                     self.watcher.mark(ready)
@@ -406,6 +445,8 @@ class Market:
     def start(self, paths, automatic=False):
         self.busy = True
         self.automatic = automatic
+        self.scan_snapshot = self.watcher.done.copy() if self.watcher else None
+        self.period.configure(state="disabled")
         for button in (self.manual, self.folder, self.export, self.kind, self.clear, self.edit, self.remove, self.settings):
             button.configure(state="disabled")
         self.status.set("正在准备识别，请稍候…")
@@ -427,6 +468,7 @@ class Market:
         for button in (self.manual, self.folder, self.clear, self.edit, self.remove, self.settings):
             button.configure(state="normal")
         self.kind.configure(state="readonly")
+        self.period.configure(state="readonly")
         if event == "error":
             self.status.set("扫描失败，原有结果未更改")
             if self.automatic:
@@ -435,11 +477,22 @@ class Market:
                 messagebox.showerror("扫描失败", data)
         else:
             fresh, scans, skipped = data
-            self.known.update(fresh)
-            self.scans.update(scans)
+            try:
+                dates = self.history.add(self.directory_path, fresh, scans, self.scan_snapshot)
+            except (sqlite3.Error, OSError) as exc:
+                self.status.set(f"行情未保存，请检查文件后手动重试：{exc}")
+                self.export.configure(state="normal" if self.scans else "disabled")
+                return
             if not self.automatic:
                 self.search.set("")
-            self.recalculate()
+            # Reuse existing decoded previews instead of reloading the entire
+            # history for every new screenshot.
+            self.known.update(fresh)
+            days = PERIODS[self.period.get()]
+            for path, taken in dates.items():
+                if not days or (self.today - taken).days < days:
+                    self.scans[path] = scans[path]
+            self.refresh_history()
             if skipped:
                 self.status.set(self.status.get() + f"    跳过 {skipped} 张重复图")
             if not self.automatic:
@@ -464,12 +517,12 @@ class Market:
         self.refresh()
 
     def reset(self):
-        if self.scans and messagebox.askyesno("清空本次扫描", "所有报价和修正都会清空，原图不受影响。继续吗？"):
-            self.scans.clear()
-            self.known.clear()
+        if self.scans and messagebox.askyesno("清空当前范围",
+                f"删除这个目录「{self.period.get()}」内 {len(self.scans)} 张截图的全部报价和修正？"
+                "包括搜索隐藏的物品。原图不受影响，无法撤销。"):
+            self.history.remove(self.directory_path, [self.known[path] for path in self.scans])
             self.search.set("")
-            self.recalculate()
-            self.export.configure(state="disabled")
+            self.restore()
             self.tabs.select(0)
 
     def dialog(self, title, labels, values, apply, quote=False, preview=None):
@@ -542,12 +595,9 @@ class Market:
         if not selected:
             return
         path = selected[0]
-        if messagebox.askyesno("移除此图", f"从本次统计移除 {path.name} 的全部报价和修正？原图不会被删除。"):
-            del self.scans[path]
-            del self.known[path]
-            self.recalculate()
-            if not self.scans:
-                self.export.configure(state="disabled")
+        if messagebox.askyesno("移除此图", f"从本地历史永久移除 {path.name} 的全部报价和修正？原图不会被删除。"):
+            self.history.remove(self.directory_path, [self.known[path]])
+            self.restore()
 
     def modify(self):
         selected = self.selected()
@@ -571,7 +621,14 @@ class Market:
 
         def apply(fields):
             kind = {"出售": "sell", "求购": "buy"}.get(fields[0])
-            correct(self.scans, path, index, pending, kind, fields[1], fields[2])
+            rows, issues = self.scans[path]
+            edited = (rows.copy(), issues.copy())
+            correct({path: edited}, path, index, pending, kind, fields[1], fields[2])
+            try:
+                self.history.edit(self.directory_path, self.known[path], edited)
+            except sqlite3.Error as exc:
+                raise ValueError(f"未保存修正：{exc}") from exc
+            self.scans[path] = edited
         self.dialog("人工核对 · " + path.name, ("摊位类型", "物品名称", "完整单价（非万）"),
                     values, apply, quote=True, preview=getattr(issue, "preview", None))
 
@@ -618,7 +675,7 @@ class Market:
                                             filetypes=[("文本报告", "*.txt")])
         if path:
             try:
-                if Path(path).resolve() in self.scans:
+                if Path(path).resolve() in self.known or Path(path).resolve() == self.history.file:
                     raise ValueError("不能覆盖输入截图")
                 Path(path).write_text(render(self.result, *self.rules), encoding="utf-8-sig")
                 self.status.set(f"已导出到 {path}")

@@ -77,11 +77,11 @@ class SuiteTests(unittest.TestCase):
         market.pack_forget.assert_called_once()
 
     @patch("mhxy.update.detach")
-    @patch("mhxy.desktop.messagebox.askyesno", return_value=False)
-    def test_update_respects_unsaved_session(self, ask, detach):
+    @patch("mhxy.desktop.messagebox.showinfo")
+    def test_update_waits_for_market_save(self, ask, detach):
         app = Assistant.__new__(Assistant)
         app.updates = SimpleNamespace(installing=False)
-        app.pages = {"摆摊": (Mock(), Mock(busy=False, scans={"a": []}))}
+        app.pages = {"摆摊": (Mock(), Mock(busy=True, scans={"a": []}))}
         app.root = Mock()
         self.assertFalse(app.close("work"))
         ask.assert_called_once()
