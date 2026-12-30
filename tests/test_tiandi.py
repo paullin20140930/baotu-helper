@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import Mock
 
@@ -42,3 +43,29 @@ class TiandiTests(unittest.TestCase):
         detector.engine.return_value = ([["地狂星", .92]], None)
         self.assertTrue(detector.detect(rgb))
         self.assertEqual(detector.names[0], "地狂星")
+
+    @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
+    def test_dizhou_at_client_bottom(self):
+        rgb = load("dizhou_bottom.jpg")
+        detector = Tiandi()
+        for bottom in range(813, 820):
+            with self.subTest(bottom=bottom):
+                hits = detector.detect(rgb[45:bottom, :1024])
+                self.assertEqual(detector.names, ["地周星"])
+                self.assertEqual(hits[0][1], 757)
+        self.assertFalse(detector.detect(rgb[45:812, :1024]))
+
+    def test_partial_star_still_requires_ocr_confirmation(self):
+        detector = Tiandi(sky=False)
+        detector.engine = Mock(return_value=([["地周星", .77]], None))
+        self.assertFalse(detector.detect(load("dizhou_bottom.jpg")[750:813, 500:650]))
+        detector.engine.assert_called()
+
+    def test_bottom_label_above_outline(self):
+        from mhxy.yacha_desktop import Yacha
+        page = Yacha.__new__(Yacha)
+        page.overlay, page.canvas = Mock(), Mock()
+        page.mark((0, 0, 1024, 768), [(563, 757, 39, 14)], ["地周星"])
+        label = page.canvas.create_text.call_args
+        self.assertEqual(label.kwargs["anchor"], "sw")
+        self.assertLess(label.args[1], page.canvas.create_rectangle.call_args.args[1])

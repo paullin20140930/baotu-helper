@@ -23,7 +23,8 @@ class Tiandi:
 
     def identify(self, rgb, edges, x, y, size):
         # Only inspect 地×星. The four preceding characters can be off-screen.
-        if size == 16:
+        clipped = y + (14 if size == 13 else 16) > len(rgb)
+        if size == 16 and not clipped:
             suffix = edges[y:y+16, x:x+48]
             di = score(suffix[:, :16], self.glyphs["di"])
             if di < .40:
@@ -33,6 +34,9 @@ class Tiandi:
         if self.engine is None:
             self.engine = create_engine()
         crop = rgb[max(0, y-2):y+size+2, x:x+3*size]
+        if clipped and len(rgb) - y == size - 2:
+            # Keep some background around the text when bottom strokes are cut.
+            crop = rgb[max(0, y-4):, x:x+3*size]
         result, _ = self.engine(Image.fromarray(crop).resize((192, 76)), use_det=False, use_cls=False)
         if result:
             text, confidence = result[0]
@@ -40,6 +44,17 @@ class Tiandi:
             if confidence >= .78 and re.fullmatch(r"地[一-鿿]星", name):
                 return name
         return None
+
+    @staticmethod
+    def candidates(edges, glyph):
+        scores = cv2.matchTemplate(edges, glyph, cv2.TM_CCOEFF_NORMED)
+        yield from zip(*np.where(scores >= .58))
+        # Only search the last few rows for incomplete glyphs. Require a
+        # stronger match here and always verify the whole suffix with OCR.
+        for height in range(len(glyph)-1, glyph.shape[1]-3, -1):
+            strip = cv2.matchTemplate(edges[-height:], glyph[:height], cv2.TM_CCOEFF_NORMED)
+            for end in np.flatnonzero(strip[0] >= .80):
+                yield len(edges)-height, end
 
     def detect(self, rgb, limit=None):
         hits = self.tian.detect(rgb) if self.sky else []
@@ -50,14 +65,17 @@ class Tiandi:
         for size, glyph in ((16, self.glyphs["xing"]), (13, self.tian.glyphs["xing"])):
             if edges.shape[0] < glyph.shape[0] or edges.shape[1] < 3*size:
                 continue
-            scores = cv2.matchTemplate(edges, glyph, cv2.TM_CCOEFF_NORMED)
-            for y, end in zip(*np.where(scores >= .58)):
+            for y, end in self.candidates(edges, glyph):
                 x, y = int(end)-2*size, int(y)
                 if x < 0:
                     continue
                 if any(abs(a+w-int(end)-size)<size and abs(y-b)<size for a,b,w,_ in hits):
                     continue
                 name = self.identify(rgb, edges, x, y, size)
+                # JPEG shadows can shift the strongest partial match one pixel right.
+                if not name and x and y + len(glyph) > len(edges):
+                    x -= 1
+                    name = self.identify(rgb, edges, x, y, size)
                 if name:
                     hits.append((x, y, 3*size, glyph.shape[0]))
                     self.names.append(name)

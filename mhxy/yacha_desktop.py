@@ -334,10 +334,12 @@ class Yacha:
             bg = self.canvas.create_rectangle(a-16, b-8, c+16, d+8, fill="#142a39", outline="#ffbd44")
             self.canvas.tag_lower(bg, text)
         for i, (x, y, w, h) in enumerate(hits):
-            if names and names[i]:
-                self.canvas.create_text(x, y+h+7, text=names[i], anchor="nw",
-                                        fill="#ff3545", font=("Microsoft YaHei UI", 11, "bold"))
             rect = bounds((x, y, w, h), names[i] if names else "", (width, height))
+            if names and names[i]:
+                above = y + h + 34 > height
+                self.canvas.create_text(min(x, max(0, width-180)), max(26, rect[1]-5) if above else y+h+7,
+                                        text=names[i], anchor="sw" if above else "nw",
+                                        fill="#ff3545", font=("Microsoft YaHei UI", 11, "bold"))
             if pulses and pulses[i]:
                 self.canvas.create_rectangle(*rect, outline="white", width=7)
             self.canvas.create_rectangle(*rect, outline="#ff3545", width=3)
