@@ -46,28 +46,29 @@ class Assistant:
 
     def home(self, frame):
         area = tk.Frame(frame, bg=BG)
-        area.pack(expand=True, fill="x", padx=36)
+        area.pack(expand=True, fill="x", padx=16)
         label(area, "选择一项功能", 21, INK, "bold").pack(anchor="w", pady=(0, 20))
         row = tk.Frame(area, bg=BG)
         row.pack(fill="x")
         for i, (title, symbol, description, action, color) in enumerate([
             ("打图", "图", "扫描藏宝图提示\n按地图整理包裹位置", "进入分图", "#126e69"),
             ("摆摊", "价", "批量读取摊位截图\n对比摆摊价与求购价", "打开比价", "#265d94"),
+            ("天罡星", "罡", "匹配天罡星名牌\n标记位置并响铃", "查找天罡", "#944531"),
             ("梦魇夜叉", "夜", "识别场景黄字\n标记位置并响铃", "查找夜叉", "#704586"),
             ("快捷键", "键", "管理战斗和组队按键\n在游戏中查看开关状态", "管理快捷键", "#80562e"),
         ]):
             row.columnconfigure(i, weight=1, uniform="cards")
             card = tk.Frame(row, bg="white", highlightthickness=1, highlightbackground="#d7e3eb")
-            card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0 if i == 2 else 8))
+            card.grid(row=0, column=i, sticky="nsew", padx=4)
             tk.Frame(card, bg=color, height=4).pack(fill="x")
             inner = tk.Frame(card, bg="white", padx=12, pady=22)
             inner.pack(fill="both", expand=True)
             tk.Label(inner, text=symbol, bg=color, fg="white", font=(FONT, 17, "bold"),
                      width=3, pady=4).pack(anchor="w")
             label(inner, title, 16, INK, "bold").pack(anchor="w", pady=(14, 6))
-            label(inner, description, 11, MUTED, justify="left").pack(anchor="w")
+            label(inner, description, 10, MUTED, justify="left").pack(anchor="w")
             button(inner, action + "  ›", lambda name=title: self.show(name), color).pack(fill="x", pady=(22, 0))
-        label(area, "返回首页会暂停打图、摆摊和夜叉监控，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
+        label(area, "返回首页会暂停打图、摆摊和怪物监控，快捷键继续运行。输入文字前请按 Esc 暂停快捷键。", 10, MUTED).pack(anchor="w", pady=(18, 0))
 
     def leave(self):
         if self.active is None:
@@ -94,9 +95,9 @@ class Assistant:
                 elif name == "摆摊":
                     from .market.desktop import Market
                     page = Market(frame, embedded=True)
-                elif name == "梦魇夜叉":
+                elif name in ("梦魇夜叉", "天罡星"):
                     from .yacha_desktop import Yacha
-                    page = Yacha(frame)
+                    page = Yacha(frame, name)
                 else:
                     page = Hotkeys(frame)
             except Exception:

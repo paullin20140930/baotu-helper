@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
 from .ocr import create_engine
+from .tiangang import Tiangang
 from .yacha import Alerts, Detector
 
 
@@ -40,13 +41,14 @@ def region(target):
     return origin.x, origin.y, rect.right, rect.bottom
 
 
-def observe(stop, events, target, path):
+def observe(stop, events, target, path, mode):
     try:
-        detector = Detector(create_engine())
+        detector = Tiangang() if mode == "天罡星" else Detector(create_engine())
         if path:
             with Image.open(path) as image:
                 frame = image.convert("RGB")
-            events.put(("image", frame, detector.detect(np.asarray(frame), limit=None)))
+            hits = detector.detect(np.asarray(frame), limit=None)
+            events.put(("image", frame, hits, getattr(detector, "names", [])))
             return
         import mss
         with mss.mss() as screen:
@@ -64,14 +66,17 @@ def observe(stop, events, target, path):
                 grab = screen.grab(dict(left=x, top=y, width=w, height=h))
                 hits = detector.detect(cv2.cvtColor(np.asarray(grab), cv2.COLOR_BGRA2RGB))
                 elapsed = monotonic() - start
-                events.put(("frame", area, hits, elapsed))
+                events.put(("frame", area, hits, elapsed, getattr(detector, "names", [])))
                 stop.wait(max(0, .04-elapsed))
     except Exception as exc:
         events.put(("error", str(exc)))
 
 
 class Yacha:
-    def __init__(self, frame):
+    mode = "梦魇夜叉"
+
+    def __init__(self, frame, mode="梦魇夜叉"):
+        self.mode = mode
         self.frame = frame
         self.timer = self.stop_event = self.overlay = None
         self.target = None
@@ -86,7 +91,7 @@ class Yacha:
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
         label(frame, "开始后请在 3 秒内切回游戏。仅识别前台窗口的黄色名牌，切走自动暂停。", 10, MUTED).pack(anchor="w", padx=22, pady=6)
-        self.preview = label(frame, "梦魇夜叉\n\n发现时标出名字的位置，请手动操作。", 14, MUTED)
+        self.preview = label(frame, "", 14, MUTED)
         self.preview.pack(expand=True, fill="both", padx=22, pady=12)
         self.leave()
 
@@ -100,7 +105,7 @@ class Yacha:
         self.timer = self.stop_event = self.overlay = self.target = None
         self.start.configure(text="开始监控")
         self.file.configure(state="normal")
-        self.preview.configure(image="", text="梦魇夜叉 · 发现时标出名字的位置，请手动操作。")
+        self.preview.configure(image="", text=f"{self.mode} · 发现时标出名字的位置，请手动操作。")
         self.preview.image = None
         self.status.configure(text="未监控 · 可先测试一张游戏截图")
         return True
@@ -141,7 +146,7 @@ class Yacha:
                 self.status.configure(text="没有选中外部窗口，请重新开始并切回游戏。")
                 return
         self.status.configure(text="正在加载本地识别模型…")
-        Thread(target=observe, args=(self.stop_event, self.events, self.target, path), daemon=True).start()
+        Thread(target=observe, args=(self.stop_event, self.events, self.target, path, self.mode), daemon=True).start()
         self.poll()
 
     def poll(self):
@@ -165,24 +170,28 @@ class Yacha:
                 self.mark(None, [])
                 self.status.configure(text="已暂停 · 切回绑定窗口后自动继续")
             else:
-                _, area, hits, elapsed = event
-                self.mark(area, hits)
-                self.status.configure(text=f"监控中 · 疑似梦魇夜叉 {len(hits)} 处 · 截取及识别 {elapsed*1000:.0f} ms")
-                self.preview.configure(text="已在游戏中标记名牌" if hits else "正在寻找梦魇夜叉…")
+                _, area, hits, elapsed, names = event
+                self.mark(area, hits, names)
+                self.status.configure(text=f"监控中 · {self.describe_hits(hits, names)} · 截取及识别 {elapsed*1000:.0f} ms")
+                self.preview.configure(text="已在游戏中标记名牌" if hits else f"正在寻找{self.mode}…")
                 if self.alerts.update(hits, monotonic()) and self.sound.get():
                     self.frame.bell()
         self.timer = self.frame.after(15, self.poll)
 
-    def show_image(self, image, hits):
+    def describe_hits(self, hits, names):
+        result = "、".join(dict.fromkeys(names)) or self.mode
+        return f"疑似{result} {len(hits)} 处"
+
+    def show_image(self, image, hits, names):
         draw = ImageDraw.Draw(image)
         for x, y, w, h in hits:
             draw.rectangle((x-4, y-4, x+w+4, y+h+4), outline="#ff3545", width=3)
         image.thumbnail((self.frame.winfo_width()-50, max(100, self.frame.winfo_height()-165)))
         self.preview.image = ImageTk.PhotoImage(image, master=self.frame)
         self.preview.configure(image=self.preview.image, text="")
-        self.status.configure(text=f"截图测试 · 疑似梦魇夜叉 {len(hits)} 处")
+        self.status.configure(text=f"截图测试 · {self.describe_hits(hits, names)}")
 
-    def mark(self, area, hits):
+    def mark(self, area, hits, names=()):
         if not hits:
             if self.overlay:
                 self.overlay.withdraw()
@@ -203,7 +212,10 @@ class Yacha:
         x0, y0, width, height = area
         self.overlay.geometry(f"{width}x{height}+{x0}+{y0}")
         self.canvas.delete("all")
-        for x, y, w, h in hits:
+        for i, (x, y, w, h) in enumerate(hits):
+            if names:
+                self.canvas.create_text(x, y+h+7, text=names[i], anchor="nw",
+                                        fill="#ff3545", font=("Microsoft YaHei UI", 11, "bold"))
             self.canvas.create_rectangle(x-5, y-5, x+w+5, y+h+5, outline="#ff3545", width=3)
         if not self.overlay.winfo_ismapped():
             self.overlay.deiconify()
