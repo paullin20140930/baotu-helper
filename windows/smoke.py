@@ -1,5 +1,7 @@
 """Run from the extracted MHXY directory with its bundled python.exe."""
 import subprocess
+import wave
+import winsound
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -9,6 +11,9 @@ from mhxy.desktop import Assistant
 from mhxy.ocr import create_engine
 from mhxy.market.scan import scan
 from mhxy.baotu.scanner import BaotuScanner
+
+with wave.open("mhxy/alert.wav", "rb") as sound:
+    assert sound.getnframes() > 0 and sound.getsampwidth() == 2
 
 root = tk.Tk()
 root.iconbitmap(default=str(Path("windows/assistant.ico").resolve()))

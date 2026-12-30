@@ -20,6 +20,7 @@ def build():
         put("app.pyw", (ROOT / "app.pyw").read_bytes())
         for p in sorted((ROOT / "mhxy").rglob("*.py")):
             put(p.relative_to(ROOT).as_posix(), p.read_bytes())
+        put("mhxy/alert.wav", (ROOT / "mhxy/alert.wav").read_bytes())
         put("mhxy/disha.npz", (ROOT / "mhxy/disha.npz").read_bytes())
         put("mhxy/tiangang.npz", (ROOT / "mhxy/tiangang.npz").read_bytes())
         put("mhxy/yacha_shapes.npz", (ROOT / "mhxy/yacha_shapes.npz").read_bytes())

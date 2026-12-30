@@ -2,6 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import os
+from pathlib import Path
 from queue import Empty, Queue
 import sys
 from threading import Event, Thread
@@ -88,6 +89,9 @@ class Yacha:
         self.file.pack(side="left", padx=10)
         self.sound = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="发现时响铃", variable=self.sound, bg=BG).pack(side="left")
+        button(bar, "试听", self.play_sound, MUTED).pack(side="left", padx=6)
+        self.audio_status = label(bar, "", 10, MUTED)
+        self.audio_status.pack(side="left")
         self.options = []
         if mode == "天地":
             filters = tk.Frame(frame, bg=BG)
@@ -123,6 +127,23 @@ class Yacha:
         self.preview.image = None
         self.status.configure(text="未监控 · 可先测试一张游戏截图")
         return True
+
+    def play_sound(self):
+        if sys.platform != "win32":
+            self.frame.bell()
+            return
+        try:
+            import winsound
+            winsound.PlaySound(str(Path(__file__).with_name("alert.wav")),
+                               winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            self.audio_status.configure(text="")
+        except (ImportError, RuntimeError, OSError):
+            self.audio_status.configure(text="提示音播放失败，请检查音频设备和安装包")
+            self.frame.bell()
+
+    def notify(self, hits):
+        if self.sound.get() and self.alerts.update(hits, monotonic()):
+            self.play_sound()
 
     def toggle(self):
         if self.stop_event:
@@ -188,6 +209,7 @@ class Yacha:
             if event[0] == "image":
                 self.leave()
                 self.show_image(*event[1:])
+                self.notify(event[2])
                 return
             if event[0] == "idle" or region(self.target) != event[1]:
                 self.mark(None, [])
@@ -197,8 +219,7 @@ class Yacha:
                 self.mark(area, hits, names)
                 self.status.configure(text=f"监控中 · {self.describe_hits(hits, names)} · 截取及识别 {elapsed*1000:.0f} ms")
                 self.preview.configure(text="已在游戏中标记名牌" if hits else f"正在寻找{self.mode}…")
-                if self.alerts.update(hits, monotonic()) and self.sound.get():
-                    self.frame.bell()
+                self.notify(hits)
         self.timer = self.frame.after(15, self.poll)
 
     def describe_hits(self, hits, names):
