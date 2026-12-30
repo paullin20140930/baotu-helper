@@ -1,6 +1,7 @@
 """Pack a Windows x64 app folder using the pre-built launcher, CPython and wheels."""
 from pathlib import Path
 from hashlib import sha256
+import re
 import tarfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -51,7 +52,13 @@ def build():
                 for name in wheel.namelist():
                     if not name.endswith("/") and ".data/" not in name:
                         put("python/Lib/site-packages/" + name, wheel.read(name))
-        guide = (ROOT / "README.md").read_text().split("## 梦幻快捷键（独立脚本）")[0]
+        # Keep the portable guide readable offline, in the same order as the homepage.
+        home = (ROOT / "README.md").read_text(encoding="utf-8")
+        pages = [home]
+        for link in dict.fromkeys(re.findall(r"\]\((docs/[a-z]+\.md)\)", home)):
+            pages.append((ROOT / link).read_text(encoding="utf-8"))
+        guide = re.sub(r"\[([^\]]+)\]\((?!https?://)[^)]+\)", r"\1", "\n".join(pages))
+        guide = guide.replace("← 返回功能首页\n\n", "")
         put("使用说明.txt", guide.replace("\n", "\r\n").encode("utf-8-sig"))
     with ZipFile(tmp) as package:
         if package.testzip() is not None:
