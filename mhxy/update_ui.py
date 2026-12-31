@@ -23,6 +23,26 @@ def open_guide(parent):
     messagebox.showwarning("使用说明", f"无法打开默认浏览器，请手动访问\n{README_URL}", parent=parent)
 
 
+def center_dialog(dialog, parent):
+    """Place a new dialog over its owner, including on secondary monitors."""
+    parent.update_idletasks()
+    dialog.update_idletasks()
+    width = max(dialog.winfo_width(), dialog.winfo_reqwidth())
+    height = max(dialog.winfo_height(), dialog.winfo_reqheight())
+    x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+    # Tk negative geometry offsets are relative to the screen's far edge.
+    # On Windows use SetWindowPos for absolute virtual-desktop coordinates.
+    if sys.platform == "win32":
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.GetAncestor.restype = ctypes.c_void_p
+        hwnd = user32.GetAncestor(ctypes.c_void_p(dialog.winfo_id()), 2)
+        if hwnd and user32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, 0, 0, 0x0015):
+            return
+    dialog.geometry(f"+{x}+{y}")
+
+
 class Updates:
     def __init__(self, app, base, parent):
         self.app, self.base = app, base
@@ -87,7 +107,7 @@ class Updates:
             self.status("更新失败，可重试" if installing else "暂时无法检查更新")
             if self.manual or installing:
                 messagebox.showerror("更新失败" if installing else "检查失败",
-                                     f"{value}\n原版本未替换。请检查网络和目录写入权限。")
+                                     f"{value}\n原版本未替换。请检查网络和目录写入权限。", parent=self.app.root)
         elif installing:
             self.status("准备重启")
             try:
@@ -96,7 +116,7 @@ class Updates:
                 self.status("已取消更新")
             except Exception as exc:
                 self.status("无法启动更新程序")
-                messagebox.showerror("更新失败", str(exc))
+                messagebox.showerror("更新失败", str(exc), parent=self.app.root)
             shutil.rmtree(value, ignore_errors=True)
         elif value:
             self.pending = value
@@ -109,6 +129,7 @@ class Updates:
     def offer(self):
         info, self.pending = self.pending, None
         dialog = tk.Toplevel(self.app.root)
+        dialog.withdraw()
         dialog.title("发现新版本")
         dialog.transient(self.app.root)
         dialog.resizable(False, False)
@@ -127,14 +148,21 @@ class Updates:
             dialog.destroy()
             self.installing = True
             self.progress = win = tk.Toplevel(self.app.root)
+            win.withdraw()
             win.title("更新梦幻助手")
             win.transient(self.app.root)
             win.protocol("WM_DELETE_WINDOW", lambda: None)
             ttk.Label(win, textvariable=self.text, padding=24, width=44).pack()
+            center_dialog(win, self.app.root)
+            win.deiconify()
+            center_dialog(win, self.app.root)
             win.grab_set()
             self.run("准备下载…", lambda: update.prepare(
                 self.base, info, lambda msg: self.queue.put(("progress", msg))))
 
         if self.enabled:
             ttk.Button(body, text="立即更新", command=accept).pack(side="right")
+        center_dialog(dialog, self.app.root)
+        dialog.deiconify()
+        center_dialog(dialog, self.app.root)
         dialog.grab_set()

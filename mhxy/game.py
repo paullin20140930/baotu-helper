@@ -397,6 +397,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
     phase = 1
     attempts = {}
     last_ocr = {}
+    next_clicked_at = {}
     try:
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
@@ -432,6 +433,8 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                     h = locked[key]
                     p = dict(candidates)[h]
                 guard = set(clicked)
+                if phase == 2 and time.monotonic() - next_clicked_at.get((h, p), 0) >= 2:
+                    guard.discard((h, p, "下一步"))
                 if key in login_sent or len(login_sent) >= total:
                     guard.add((h, p, "登录"))
                 attempts[key] = attempts.get(key, 0) + 1
@@ -464,6 +467,8 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                         ready[h] = p
                     else:
                         clicked.add((h, p, result))
+                        if result == "下一步":
+                            next_clicked_at[(h, p)] = time.monotonic()
                         if result == "登录":
                             login_sent.add(key)
                         reason = f"已点击「{result}」"
