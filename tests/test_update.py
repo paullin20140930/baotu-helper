@@ -10,6 +10,19 @@ from mhxy import update as u
 
 
 class UpdateTests(unittest.TestCase):
+    @patch("mhxy.update_ui.messagebox.showwarning")
+    @patch("mhxy.update_ui.webbrowser.open_new_tab")
+    def test_home_guide_opens_repository_readme(self, browser, warning):
+        from mhxy.update_ui import open_guide
+        url = "https://github.com/paullin20140930/baotu-helper/blob/main/README.md"
+        browser.return_value = True
+        open_guide(None)
+        browser.assert_called_once_with(url)
+        warning.assert_not_called()
+        browser.return_value = False
+        open_guide(None)
+        self.assertIn(url, warning.call_args.args[1])
+
     @patch("mhxy.update.time.sleep")
     def test_partial_cleanup_retries_after_done_is_removed(self, sleep):
         marker = self.work / "done"

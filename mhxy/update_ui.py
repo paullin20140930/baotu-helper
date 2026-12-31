@@ -3,11 +3,24 @@ from pathlib import Path
 from queue import Empty, Queue
 import shutil
 import sys
+import webbrowser
 from threading import Thread
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from . import update
+
+
+README_URL = f"https://github.com/{update.REPO}/blob/main/README.md"
+
+
+def open_guide(parent):
+    try:
+        if webbrowser.open_new_tab(README_URL):
+            return
+    except (OSError, webbrowser.Error):
+        pass
+    messagebox.showwarning("使用说明", f"无法打开默认浏览器，请手动访问\n{README_URL}", parent=parent)
 
 
 class Updates:
@@ -22,6 +35,7 @@ class Updates:
         self.queue = Queue()
         bar = tk.Frame(parent, bg=parent["bg"])
         bar.pack(fill="x", pady=(10, 0))
+        ttk.Button(bar, text="使用说明", command=lambda: open_guide(parent)).pack(side="left")
         self.button = ttk.Button(bar, text="检查更新", command=lambda: self.check(True))
         self.button.pack(side="right")
         self.text = tk.StringVar(value="v" + self.current)
