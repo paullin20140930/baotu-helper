@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from mhxy import game
+from mhxy import game, game_exit
 from tests.fixture_paths import TIANDI, STARS, NOTICES
 
 
@@ -71,8 +71,9 @@ class ExitTabTests(unittest.TestCase):
     def test_immediate_close_without_dialog(self):
         self.strip.return_value = row(2)
         self.click.side_effect = lambda *a, **kw: setattr(self.strip, "return_value", row(1)) or True
+        self.confirm.side_effect = [False, True]
         self.run_exit()
-        self.confirm.assert_called_once()
+        self.assertEqual(self.confirm.call_count, 2)
         self.user.PostMessageW.assert_called_once()
 
     def test_no_progress(self):
@@ -151,3 +152,32 @@ class ExitTabTests(unittest.TestCase):
         self.debug.snapshot.assert_called_once()
         self.assertEqual(self.debug.snapshot.call_args.args[1], "unrecognized_tabs")
         self.assertTrue(any("count=0" in c.args[1] for c in self.debug.record.call_args_list))
+
+    @patch.object(game_exit, "bounds", return_value=(10, 20, 1046, 851))
+    @patch.object(game_exit, "exit_template_point")
+    @patch.object(game_exit, "click_button")
+    def test_exit_menu_masks_tab_strip(self, menu_click, template, bounds):
+        self.strip.return_value = row(2)
+        point = (345, 646)
+        template.side_effect = [point, None, None, None]
+        self.confirm.side_effect = game_exit.confirm
+
+        def open_menu(*args, **kwargs):
+            self.title.return_value = "B"
+            self.strip.return_value = (None, [])
+            return True
+
+        def exit_account(*args, **kwargs):
+            self.strip.return_value = row(1)
+            return True
+
+        self.click.side_effect = open_menu
+        menu_click.side_effect = exit_account
+        with patch("PIL.ImageGrab.grab", side_effect=lambda bbox, **kw:
+                   Image.new("RGB", (bbox[2]-bbox[0], bbox[3]-bbox[1]))):
+            self.run_exit()
+        self.assertEqual(self.click.call_args.args[5], (353, 42))
+        menu_click.assert_called_once()
+        self.assertEqual(menu_click.call_args.args[5], point)
+        self.assertTrue(menu_click.call_args.kwargs["exit_click"])
+        self.user.PostMessageW.assert_called_once()

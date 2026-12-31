@@ -907,14 +907,20 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
         time.sleep(.4)
         if not user.IsWindow(handle):
             return
-        # Closing a background tab can activate it and change the window title.
-        # Only accept that change inside the original process and unchanged strip.
-        needs_confirmation = count == 1 or strip() == row
-        if count > 1 and needs_confirmation:
+        # The exit menu can obscure the strip or change the hovered X.
+        # Verify the menu first. Only count tabs after handling the prompt.
+        if not ready():
+            log("停止", "关闭请求后窗口身份、位置或前台变化")
+            return
+        if count > 1:
+            # Closing a background tab can activate it and change the title.
             title = caption(hwnd)
-        if needs_confirmation and guarded(hwnd) == client and ready():
-            result = confirm(hwnd, client, guarded, None, debug=debug)
-            log("确认结果", f"confirm={result!r}, 剩余数以 Tab 栏复核为准")
+        if guarded(hwnd) != client or not ready():
+            log("停止", "退出菜单识别前窗口校验失败")
+            return
+        log("退出菜单", f"关闭前 Tab 数={count}，识别左下角退出游戏按钮")
+        result = confirm(hwnd, client, guarded, None, debug=debug)
+        log("确认结果", f"confirm={result!r}, 剩余数以 Tab 栏复核为准")
         if count == 1:
             return
         # A successful close may change the title while confirm is still checking.
