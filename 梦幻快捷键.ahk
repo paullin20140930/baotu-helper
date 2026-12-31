@@ -1,5 +1,6 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
+#MaxThreadsPerHotkey 1
 
 CoordMode("Mouse", "Client")
 
@@ -17,11 +18,11 @@ StatusGui.BackColor := "16232F"
 StatusGui.MarginX := 12
 StatusGui.MarginY := 7
 StatusGui.SetFont("s10 Bold", "Microsoft YaHei")
-StatusLabel := StatusGui.AddText("w148 Center", "快捷键已开启  ·  Esc")
+StatusLabel := StatusGui.AddText("w210 Center", "快捷键已开启  ·  Esc")
 ; 先显示实际窗口，自检与正常启动共用同一条显示路径。
 UpdateHotkeyStatus()
 MonitorGetWorkArea(MonitorGetPrimary(), &WorkLeft, &WorkTop, &WorkRight, &WorkBottom)
-StatusX := Max(WorkLeft, WorkRight - Round(190 * A_ScreenDPI / 96))
+StatusX := Max(WorkLeft, WorkRight - Round(252 * A_ScreenDPI / 96))
 Managed := A_Args.Length && A_Args[1] = "--managed"
 if !Managed
     StatusGui.Show("NA AutoSize x" StatusX " y" (WorkTop + 16))
@@ -51,9 +52,13 @@ IsGameAltKey(hotkey, alt) {
 MarkTyping(hotkey := "", *) {
     global TypingUntil, TypingWindow
     if IsGameAltKey(hotkey, GetKeyState("Alt", "P") || GetKeyState("Alt")) {
-        if hotkey = 0x44 || hotkey = 0x51
+        if hotkey = 0x44 || hotkey = 0x51 {
             SoloInput(hotkey)
-        ClearRecentInput()
+            ClearRecentInput()
+            ; Keep this hotkey thread alive until physical release; ignore auto-repeat.
+            KeyWait("vk" Format("{:02X}", hotkey))
+        } else
+            ClearRecentInput()
         return
     }
     TypingWindow := WinExist("A")
@@ -121,8 +126,10 @@ if A_Args.Length && A_Args[1] = "--self-test" {
     SoloWindow := 0
     SoloStep := 0
     for pet in [0x44, 0x51] {
-        if NextSoloStep(0, pet) != 0 || NextSoloStep(NextSoloStep(0, 1), pet) != pet
-            ExitApp(14)
+        for hero in [1, 0x44, 0x51] {
+            if NextSoloStep(0, hero) != 1 || NextSoloStep(NextSoloStep(0, hero), pet) != pet
+                ExitApp(14)
+        }
     }
     if NextSoloStep(1, 0x54) != 1 || NextSoloStep(1, 1) != 1
         ExitApp(15)
@@ -194,7 +201,7 @@ UpdateHotkeyStatus() {
     static lastState := ""
     static labels := Map("on", "快捷键已开启", "off", "快捷键已关闭",
         "typing", "打字保护中", "focus", "输入框保护中",
-        "hero", "等待人物 F1–F8", "pet", "等待宠物 Alt+D/Q",
+        "hero", "等待人物 F键/Alt+D/Q", "pet", "等待宠物 Alt+D/Q",
         "battle", "正在执行战斗", "team", "正在组队选人")
     state := HotkeyState()
     if state = lastState
@@ -357,7 +364,7 @@ FlushOne(path := "") {
 }
 
 NextSoloStep(step, key) {
-    if step = 0 && key = 1
+    if step = 0 && (key = 1 || key = 0x44 || key = 0x51)
         return 1
     if step = 1 && (key = 0x44 || key = 0x51)
         return key
@@ -377,7 +384,7 @@ SoloInput(key) {
     else {
         previous := SoloStep
         SoloStep := NextSoloStep(SoloStep, key)
-        action := key = 1 ? "人物 F1-F8" : "宠物 Alt+" Chr(key)
+        action := key = 1 ? "人物 F1-F8" : (previous = 0 ? "人物 Alt+" : "宠物 Alt+") Chr(key)
         TraceOne(action "，阶段 " previous " -> " SoloStep)
     }
 }
@@ -443,7 +450,7 @@ FinishSolo(origin, target, manual) {
             return
         }
         if manual {
-            TraceOne("已进入单开，等待人物技能")
+            TraceOne("已进入单开，等待人物 F1-F8 或 Alt+D/Q")
             if !WaitForSolo(target)
                 return
             TraceOne("宠物组合键已松开，等待切回")

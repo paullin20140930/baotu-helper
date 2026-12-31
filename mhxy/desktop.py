@@ -208,7 +208,7 @@ class Hotkeys:
         self.status = label(panel, "快捷键未启动", 18, INK, "bold")
         self.status.pack(anchor="w")
         label(panel, "返回首页后快捷键仍生效，可同时打图。聊天或输入价格前请按 Esc 暂停。", 10, MUTED).pack(anchor="w", pady=10)
-        for key, text in [("1 / 2", "四轮后切单开，1 等人物 F1–F8 和宠物 Alt+D/Q，2 自动双防后切回"),
+        for key, text in [("1 / 2", "四轮后切单开，1 等人物 F1–F8 或 Alt+D/Q，再等宠物 Alt+D/Q，2 自动双防后切回"),
                           ("3", "每个角色先 Alt+Y 切换屏蔽，再 Alt+T 组队，左键选队长"), ("4", "移动到第一个对话选项"),
                           ("Esc", "暂停或恢复快捷键，右上角浮窗同步显示")]:
             line = tk.Frame(panel, bg="white")
@@ -267,7 +267,7 @@ class Hotkeys:
                                             ("off", "快捷键已暂停", "恢复快捷键", "#a23e32"),
                                             ("typing", "打字保护中", "暂停快捷键", "#915800"),
                                             ("focus", "输入框保护中", "暂停快捷键", "#915800"),
-                                            ("hero", "等待人物 F1–F8", "暂停快捷键", "#265d94"),
+                                            ("hero", "等待人物 F键/Alt+D/Q", "暂停快捷键", "#265d94"),
                                             ("pet", "等待宠物 Alt+D/Q", "暂停快捷键", "#265d94"),
                                             ("battle", "正在执行战斗", "暂停快捷键", "#265d94"),
                                             ("team", "正在组队选人", "暂停快捷键", "#265d94")]:
