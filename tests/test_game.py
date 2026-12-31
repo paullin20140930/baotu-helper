@@ -51,11 +51,11 @@ class GameTests(unittest.TestCase):
         snapshots = [dict.fromkeys(ids, "game") for ids in
                      [[4], [4,1], [4,1], [4,1,2], [4,1,2], [4,1,2,3]]]
         with patch.object(game, "windows", side_effect=snapshots), \
-                patch.object(game, "tile", return_value=3) as tile:
+                patch.object(controls, "arrange") as arrange:
             controls.start_one(0)
-            tile.assert_called_once_with({1:"game", 2:"game", 3:"game"})
+            arrange.assert_called_once_with()
         self.assertEqual(shell.call_count, 3)
-        self.assertFalse(controls.busy)
+        self.assertTrue(controls.busy)
         shell.return_value = 5
         controls.start_one(0)
         self.assertEqual(shell.call_count, 4)
@@ -96,7 +96,7 @@ class GameTests(unittest.TestCase):
             controls.header.after.assert_called_with(1000, controls.start_one, 1)
         with patch.object(game, "windows", return_value={4:"game", 5:"game", 6:"game"}):
             controls.wait_for_window(1, 50)
-            controls.header.after.assert_called_with(1500, controls.arrange, 40)
+            controls.header.after.assert_called_with(1500, controls.arrange)
 
     @patch.object(game.ctypes, "windll", create=True)
     def test_launcher_is_not_a_close_target(self, dll):

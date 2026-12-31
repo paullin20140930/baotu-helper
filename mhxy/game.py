@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import re
 import sys
-from threading import Thread
+from threading import Event, Thread
+from queue import Queue
 import time
 import logging
 from pathlib import PureWindowsPath
 
 from .ocr import create_engine
-from .game_exit import confirm
+from .game_exit import bounds, click_button, confirm
 from tkinter import filedialog, messagebox, ttk
 
 from .window_path import executable
@@ -83,6 +84,82 @@ def request_close(targets, client):
             if ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0):
                 sent.add(hwnd)
     return sent
+
+
+def advance_login(hwnd, path, engine, stop, clicked):
+    from PIL import ImageGrab
+    from .game_login import login_step
+
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = user.WindowFromPoint.restype = user.GetAncestor.restype = wintypes.HWND
+    handle = wintypes.HWND(hwnd)
+    title = caption(hwnd).strip()
+    stem = PureWindowsPath(path).stem.lower()
+    launcher = stem in {"mylauncher_x64r", "mypclauncher_x64r"} or (
+        stem == "mygame_x64r" and not TITLE.match(title))
+    if not launcher and not TITLE.fullmatch(title):
+        return None
+    if user.IsIconic(handle):
+        user.ShowWindowAsync(handle, 9)
+    if user.GetForegroundWindow() != hwnd:
+        user.SetForegroundWindow(handle)
+        if stop.wait(.35) or user.GetForegroundWindow() != hwnd:
+            return None
+    box = bounds(user, handle)
+    if not box or box[2]-box[0] < 320 or box[3]-box[1] < 240:
+        return None
+
+    def current(target):
+        if not stop.is_set() and caption(target).strip() == title:
+            return identity(target, launching=True)
+
+    image = ImageGrab.grab(bbox=box, all_screens=True)
+    step, point = login_step(image, launcher, engine)
+    if (current(hwnd) != path or user.GetForegroundWindow() != hwnd
+            or bounds(user, handle) != box):
+        return None
+    if point and (hwnd, path, step) not in clicked:
+        if click_button(user, hwnd, path, current, box, point):
+            return step
+    elif step == "扫码就绪":
+        return step
+    return None
+
+
+def wait_login(before, total, stop, messages):
+    ready, clicked = {}, set()
+    deadline = time.monotonic() + 180
+    try:
+        engine = create_engine()
+        while not stop.is_set() and time.monotonic() < deadline:
+            new = {h: p for h, p in windows(launching=True).items() if h not in before}
+            # A launcher can remain visible briefly after its game opens.
+            new = {h: p for h, p in new.items() if (h, p, "登录") not in clicked}
+            ready = {h: p for h, p in ready.items() if new.get(h) == p}
+            if len(new) > total:
+                messages.put("窗口数量超出预期，等待启动器关闭或手动扫码。")
+            else:
+                for h, p in new.items():
+                    if stop.is_set():
+                        return
+                    if h in ready:
+                        continue
+                    result = advance_login(h, p, engine, stop, clicked)
+                    if result == "扫码就绪":
+                        ready[h] = p
+                    elif result:
+                        clicked.add((h, p, result))
+                if len(ready) == total and not stop.is_set():
+                    placed = tile(ready) if total > 1 else 1
+                    suffix = "" if placed == total else "部分窗口未平铺。"
+                    messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
+                    return
+                messages.put(f"扫码页 {len(ready)}/{total} · 等待更新或登录，可手动推进。")
+            stop.wait(1)
+        messages.put(f"等待超时，已识别 {len(ready)}/{total} 个扫码页，请手动继续。")
+    except Exception:
+        logging.exception("Login monitoring failed")
+        messages.put("扫码页检测失败，请手动继续登录。")
 
 
 class GameControls:
@@ -180,29 +257,32 @@ class GameControls:
             return
         total = self.data["count"]
         if len(opened) >= total or sent == total:
-            self.header.after(1500, self.arrange, 40)
+            self.header.after(1500, self.arrange)
         elif len(opened) >= sent or remaining <= 1:
             self.header.after(1000, self.start_one, sent)
         else:
             self.header.after(200, self.wait_for_window, sent, remaining - 1)
 
-    def arrange(self, retries):
-        total = self.data["count"]
-        try:
-            new = {h: p for h, p in windows(launching=True).items() if h not in self.before}
-        except OSError as exc:
-            self.state(False, str(exc))
-            return
-        if retries and (len(new) != total or len(set(new.values())) > 1):
-            self.state(True, f"正在等待游戏窗口 {len(new)}/{total}…")
-            self.header.after(750, self.arrange, retries - 1)
-        elif len(new) > total or len(set(new.values())) > 1:
-            self.state(False, "发现额外游戏窗口，已跳过平铺。")
-        elif len(new) > 1:
-            placed = tile(new)
-            self.state(False, f"已请求平铺 {placed}/{total} 个新窗口，请扫码登录。")
+    def arrange(self):
+        stop, messages = Event(), Queue()
+        worker = Thread(target=wait_login, daemon=True,
+                        args=(self.before, self.data["count"], stop, messages))
+        self.buttons[-1].config(state="normal", text="停止等待", command=stop.set)
+        self.header.bind("<Destroy>", lambda event: stop.set())
+        self.state_message = "正在识别登录窗口…"
+        worker.start()
+        self.poll_login(worker, stop, messages)
+
+    def poll_login(self, worker, stop, messages):
+        running = worker.is_alive()
+        while not messages.empty():
+            self.state_message = messages.get_nowait()
+        if running:
+            self.status.config(text="正在停止…" if stop.is_set() else self.state_message)
+            self.header.after(200, self.poll_login, worker, stop, messages)
         else:
-            self.state(False, f"已检测到 {len(new)}/{total} 个新窗口，请检查启动设置，确认所选程序可手动重复打开独立窗口。")
+            self.buttons[-1].config(text="一键启动", command=self.launch)
+            self.state(False, "已停止等待，请手动登录。" if stop.is_set() else self.state_message)
 
     def quit_games(self):
         if self.busy or sys.platform != "win32":

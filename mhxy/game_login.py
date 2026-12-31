@@ -1,0 +1,55 @@
+"""Recognize visible login controls without reading QR contents."""
+import cv2
+import numpy as np
+
+# 32x32 bright strokes sampled from the angled green launcher 登录 button.
+_LOGIN = np.unpackbits(np.frombuffer(bytes.fromhex(
+    "003e3c000070070000c001800187e0c0031c18e0033004600d6002001e40015c"
+    "30820086633c00c3c6350021cc6e001188430008905780041094000410040404"
+    "00141a02003f02021000160010001e049000640488002708c4000e0862001511"
+    "61002c83388000060f40000c05000110031002200188086001c7f0c0c0e00180"
+), dtype=np.uint8)).reshape(32, 32)
+_LOGIN = cv2.GaussianBlur(_LOGIN.astype(np.float32), (3, 3), .8)
+
+
+def launcher_button(image, engine):
+    w, h = image.size
+    x, y = int(.68*w), int(.74*h)
+    corner = image.crop((x, y, w, h))
+    rows = engine(corner.resize((corner.width*3, corner.height*3)))[0] or []
+    if any(any(t in row[1] for t in ("下载", "更新", "修复", "%", "％")) for row in rows):
+        return None
+    hsv = cv2.cvtColor(np.asarray(corner), cv2.COLOR_RGB2HSV)
+    green = cv2.inRange(hsv, (30, 80, 35), (85, 255, 255))
+    gray = np.asarray(corner.convert("L"))
+    best, point = .60, None
+    for ratio in np.arange(.09, .17, .005):
+        scale = 32 / (h * ratio)
+        small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        strokes = cv2.GaussianBlur((small > 185).astype(np.float32), (3, 3), .8)
+        scores = cv2.matchTemplate(strokes, _LOGIN, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (a, b) = cv2.minMaxLoc(scores)
+        if score > best:
+            patch = green[int(b/scale):int((b+32)/scale), int(a/scale):int((a+32)/scale)]
+            if patch.mean() > 75:
+                best = score
+                point = x + round((a+16)/scale), y + round((b+16)/scale)
+    return point
+
+
+def login_step(image, launcher, engine):
+    if launcher:
+        point = launcher_button(image, engine)
+        return ("登录", point) if point else ("等待启动器", None)
+    labels = {text.replace(" ", ""): box for box, text, score in engine(image)[0] or []
+              if score >= .70}
+    if "扫码登录" in labels and "普通登录" in labels:
+        found, points = cv2.QRCodeDetector().detect(np.asarray(image.convert("L")))
+        if found:
+            x, y, size, _ = cv2.boundingRect(points)
+            if (.2 < (x+size/2)/image.width < .65 and .25 < (y+size/2)/image.height < .75
+                    and .07 < size/image.width < .4):
+                return "扫码就绪", None
+        if not any("二维码" in text for text in labels):
+            return "扫码登录", tuple(map(int, np.mean(labels["扫码登录"], axis=0)))
+    return "等待登录页", None
