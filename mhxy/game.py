@@ -112,12 +112,13 @@ class ExistingWindows:
         self.assistant = assistant
         self.handles = set()
         self.game_pids = set()
+        self.candidates = {}
+        self.preferred = {}
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         def remember(hwnd, _):
-            self.handles.add(hwnd)
-            if TITLE.match(caption(hwnd)):
-                self.game_pids.add(window_pid(hwnd))
+            if user.IsWindowVisible(wintypes.HWND(hwnd)):
+                self.handles.add((hwnd, window_pid(hwnd)))
             return True
 
         if not user.EnumWindows(remember, 0):
@@ -127,7 +128,7 @@ class ExistingWindows:
         return bool(self.exclusion(hwnd))
 
     def exclusion(self, hwnd):
-        if hwnd in self.handles:
+        if (hwnd, window_pid(hwnd)) in self.handles:
             return "启动前已有窗口"
         user = ctypes.windll.user32
         user.GetAncestor.restype = wintypes.HWND
@@ -137,7 +138,7 @@ class ExistingWindows:
             return "进程已退出或无法读取"
         if pid in self.game_pids:
             return "属于已打开的游戏进程"
-        if owner in self.handles or (owner and owner != hwnd and window_pid(owner) in self.game_pids):
+        if owner and owner != hwnd and (owner, window_pid(owner)) in self.handles:
             return "属于原窗口的附属窗口"
         return None
 
@@ -170,6 +171,7 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     user.GetForegroundWindow.restype = user.WindowFromPoint.restype = user.GetAncestor.restype = wintypes.HWND
     handle = wintypes.HWND(hwnd)
     title = caption(hwnd).strip()
+    pid = window_pid(hwnd)
     stem = PureWindowsPath(path).stem.lower()
     # my.exe starts my_new.exe with the same title as the QR client.
     # Never treat a title containing a role/server as a login screen.
@@ -182,21 +184,22 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
         return None
     if user.IsIconic(handle):
         user.ShowWindowAsync(handle, 9)
-    if user.GetForegroundWindow() != hwnd:
+    for _ in range(10):
+        if user.GetForegroundWindow() == hwnd:
+            break
+        user.BringWindowToTop(handle)
         user.SetForegroundWindow(handle)
-        for _ in range(7):
-            if stop.wait(.05):
-                return None
-            if user.GetForegroundWindow() == hwnd:
-                break
-        else:
+        if stop.wait(.15):
+            return None
+    else:
+        if user.GetForegroundWindow() != hwnd:
             return "无法前置，请点一下新窗口"
     box = bounds(user, handle)
     if not box or box[2]-box[0] < 320 or box[3]-box[1] < 240:
         return "启动窗口尺寸不足"
 
     def current(target):
-        if not stop.is_set() and target not in before and caption(target).strip() == title:
+        if not stop.is_set() and target not in before and window_pid(target) == pid and caption(target).strip() == title:
             return identity(target, launching=True, launcher=target_path)
 
     image = ImageGrab.grab(bbox=box, all_screens=True)
@@ -287,11 +290,17 @@ def launch_windows(before, launcher, log=None):
             key = ("launcher", window_pid(root) if root != hwnd else pid)
         else:
             key = ("window", root)
-        rank = (width * height, hwnd == root, hwnd == user.GetForegroundWindow())
-        if key not in groups or rank > groups[key][0]:
-            groups[key] = (rank, hwnd, path)
-    for _, hwnd, path in groups.values():
-        selected[hwnd] = path
+        rank = (width * height, hwnd == root, -hwnd)
+        groups.setdefault(key, []).append((rank, hwnd, path))
+    if isinstance(before, ExistingWindows):
+        before.candidates = {}
+        for key, candidates in groups.items():
+            ordered = sorted(candidates, reverse=True)
+            preferred = before.preferred.get(key)
+            ordered.sort(key=lambda item: item[1] != preferred)
+            _, hwnd, path = ordered[0]
+            selected[hwnd] = path
+            before.candidates[hwnd] = (key, [(h, p) for _, h, p in ordered])
     if log:
         detail = f"检测到 {len(detected)}，排除 {skipped}，新增 {len(selected)}"
         if len(detected) > skipped + len(selected):
@@ -301,55 +310,58 @@ def launch_windows(before, launcher, log=None):
 
 
 def wait_login(before, total, stop, messages, launcher=None, log=None):
-    attempts = {}
     ready, clicked = {}, set()
+    login_sent = set()
+    failures = {}
     deadline = time.monotonic() + 180
     try:
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
             new = launch_windows(before, launcher, log)
-            # Retry once after re-detecting the button, only if there is still
-            # a missing client. A lingering launcher must not open an extra game.
-            if len(new) <= total:
-                for key, (count, when) in attempts.items():
-                    if count == 1 and time.monotonic() - when >= 8:
-                        clicked.discard(key)
-            # A launcher can remain visible briefly after its game opens.
-            # my_new may change screens without replacing the window. Keep
-            # observing it, while the per-step click guard prevents duplicates.
-            new = {h: p for h, p in new.items() if (h, p, "登录") not in clicked
-                   or (len(new) <= total and PureWindowsPath(p).stem.lower() == "my_new")}
-            ready = {h: p for h, p in ready.items() if new.get(h) == p}
-            if len(new) > total:
-                messages.put("窗口数量超出预期，等待启动器关闭或手动扫码。")
-            else:
-                reason = "等待游戏打开"
-                if not new and not attempts:
-                    reason = "未发现可操作的新窗口，请查看启动日志"
-                for h, p in new.items():
-                    if stop.is_set():
-                        return
-                    if h in ready:
-                        continue
-                    result = advance_login(h, p, engine, stop, clicked, launcher, before)
-                    if log:
-                        log.record(f"{h} {PureWindowsPath(p).name}", result or "窗口已变化")
+            groups = getattr(before, "candidates", {})
+            visible = {h: p for h, p in new.items()}
+            for _, candidates in groups.values():
+                visible.update(candidates)
+            ready = {h: p for h, p in ready.items() if visible.get(h) == p}
+            reason = "等待游戏打开" if new else "未发现可操作的新窗口，请查看启动日志"
+            for representative, path in new.items():
+                if stop.is_set():
+                    return
+                key, candidates = groups.get(representative, (("window", representative), [(representative, path)]))
+                if any(h in ready for h, _ in candidates):
+                    continue
+                # Try the largest surfaces first; rotate after unsuccessful recognition.
+                index = failures.get(key, 0) % len(candidates)
+                h, p = candidates[index]
+                guard = set(clicked)
+                if key in login_sent or len(login_sent) >= total:
+                    guard.add((h, p, "登录"))
+                result = advance_login(h, p, engine, stop, guard, launcher, before)
+                if log:
+                    log.record(f"{h} {PureWindowsPath(p).name}", result or "窗口已变化")
+                if result in ("扫码就绪", "登录", "下一步", "扫码登录"):
+                    if isinstance(before, ExistingWindows):
+                        before.preferred[key] = h
+                    failures[key] = 0
                     if result == "扫码就绪":
                         ready[h] = p
-                    elif result in ("登录", "下一步", "扫码登录"):
-                        key = (h, p, result)
-                        clicked.add(key)
+                    else:
+                        clicked.add((h, p, result))
                         if result == "登录":
-                            attempts[key] = (attempts.get(key, (0,))[0] + 1, time.monotonic())
+                            login_sent.add(key)
                         reason = f"已点击「{result}」"
-                    elif result:
+                else:
+                    failures[key] = failures.get(key, 0) + 1
+                    if result:
                         reason = result
-                if len(ready) == total and not stop.is_set():
-                    placed = tile(ready) if total > 1 else 1
-                    suffix = "" if placed == total else "部分窗口未平铺。"
-                    messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
-                    return
-                messages.put(f"{reason} · 扫码页 {len(ready)}/{total}")
+                if len(ready) >= total:
+                    break
+            if len(ready) == total and not stop.is_set():
+                placed = tile(ready) if total > 1 else 1
+                suffix = "" if placed == total else "部分窗口未平铺。"
+                messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
+                return
+            messages.put(f"{reason} · 扫码页 {len(ready)}/{total}")
             stop.wait(.25)
         messages.put(f"等待超时，已识别 {len(ready)}/{total} 个扫码页，请手动继续。")
     except Exception:
