@@ -121,7 +121,7 @@ class Assistant:
                     page = Market(frame, embedded=True)
                 elif name in ("梦魇夜叉", "天地"):
                     from .yacha_desktop import Yacha
-                    page = Yacha(frame, name)
+                    page = Yacha(frame, name, self.spawns)
                 else:
                     page = Hotkeys(frame)
             except Exception:

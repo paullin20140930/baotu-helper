@@ -53,32 +53,52 @@ def watch(stop, out, kinds):
         out.put(("监控停止 · " + str(error), None))
 
 
+SKY = "天罡"
+OPTIONS = ((SKY, "天罡 · 仅场景"), (DISHA, "地煞"), (STAR, "星宿"), (KING, "妖王 · 仅公告"))
+SCENE_KINDS = (SKY, DISHA, STAR)
+NOTICE_KINDS = (DISHA, STAR, KING)
+
+
 class SpawnAlerts:
     def __init__(self, root, parent):
         self.root = root
         self.stop = Event()
         self.history = []
         self.latest = {}
-        self.flags = {}
+        self.flags = {kind: tk.BooleanVar(root) for kind, _ in OPTIONS}
+        self.status = tk.StringVar(root, "公告未开启")
         row = tk.Frame(parent, bg=parent.cget("bg"))
         row.pack(side="bottom", fill="x", pady=3)
-        tk.Label(row, text="跨页公告提醒", bg=row.cget("bg")).pack(side="left")
-        for kind, title in [(STAR, "星宿 · 整点"), (DISHA, "地煞"), (KING, "妖王 · 全天")]:
-            self.flags[kind] = tk.BooleanVar(root)
-            tk.Checkbutton(row, text=title, bg=row.cget("bg"), variable=self.flags[kind],
-                           command=self.change).pack(side="left", padx=5)
+        self.controls(row, home=True)
+
+    def controls(self, row, *, home=False):
+        """Only home exposes the global star and demon king switches."""
+        bg = row.cget("bg")
+        tk.Label(row, text="天地提醒", bg=bg).pack(side="left")
+        buttons = []
+        for kind, title in OPTIONS:
+            if not home and kind in (STAR, KING):
+                continue
+            option = tk.Checkbutton(row, text=title, bg=bg, variable=self.flags[kind],
+                                    command=self.change if kind in NOTICE_KINDS else None)
+            option.pack(side="left", padx=3)
+            if kind in SCENE_KINDS:
+                buttons.append(option)
         ttk.Button(row, text="公告记录", command=self.show_history).pack(side="right")
-        self.status = tk.StringVar(root, "未开启")
-        tk.Label(row, textvariable=self.status, bg=row.cget("bg")).pack(side="left")
+        tk.Label(row, textvariable=self.status, bg=bg).pack(side="left")
+        return buttons
+
+    def scene_filters(self):
+        return tuple(self.flags[kind].get() for kind in SCENE_KINDS)
 
     def close(self):
         self.stop.set()
 
     def change(self):
         self.close()
-        kinds = {k for k, flag in self.flags.items() if flag.get()}
+        kinds = {k for k in NOTICE_KINDS if self.flags[k].get()}
         self.latest = {k: v for k, v in self.latest.items() if k in kinds}
-        self.status.set("准备中" if kinds else "未开启")
+        self.status.set("公告准备中" if kinds else "公告未开启")
         if kinds:
             self.stop = Event()
             out = Queue()
@@ -94,11 +114,9 @@ class SpawnAlerts:
             except Empty:
                 break
             if event is None:
-                self.status.set(stamp)
+                self.status.set("公告 · " + stamp)
                 if stamp.startswith("监控停止"):
                     stop.set()
-                    for flag in self.flags.values():
-                        flag.set(False)
                     return
                 continue
             kind, maps = event
@@ -117,4 +135,4 @@ class SpawnAlerts:
         return "\n".join(line for until, line in self.latest.values() if monotonic() < until)
 
     def show_history(self):
-        messagebox.showinfo("最近 20 条公告", "\n".join(self.history) or "暂无刷新记录", parent=self.root)
+        messagebox.showinfo("最近 20 条公告", "\n".join(self.history) or "暂无新公告。勾选地煞、星宿或妖王后，请保持游戏系统消息可见。\n只记录本次启动后新识别的公告，星宿仅在整点第一分钟识别。", parent=self.root)

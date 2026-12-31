@@ -62,3 +62,62 @@ class SpawnTests(unittest.TestCase):
             self.assertIn(DISHA, alerts.display())
             clock.return_value = 300
             self.assertEqual(alerts.display(), "")
+
+
+class SharedOptionsTests(unittest.TestCase):
+    def test_home_and_scene_share_selections(self):
+        from unittest.mock import patch
+        from mhxy import spawn_ui as ui
+        from mhxy.yacha_desktop import Yacha
+
+        class Flag:
+            def __init__(self, root):
+                self.value = False
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+
+        with patch.object(ui, "tk") as tk, patch.object(ui, "ttk"), patch.object(ui, "Thread") as thread:
+            tk.BooleanVar.side_effect = Flag
+            alerts = ui.SpawnAlerts(Mock(), Mock())
+            home = [call.kwargs for call in tk.Checkbutton.call_args_list]
+            tk.Checkbutton.reset_mock()
+            scene = alerts.controls(Mock())
+            tab = [call.kwargs for call in tk.Checkbutton.call_args_list]
+            self.assertEqual(len(scene), 2)
+            self.assertEqual(len(home), 4)
+            self.assertEqual(len(tab), 2)
+            for a, b in zip(home, tab):
+                self.assertIs(a["variable"], b["variable"])
+                self.assertEqual(a["text"], b["text"])
+                self.assertFalse(a["variable"].get())
+
+            def toggle(option):
+                flag = option["variable"]
+                flag.set(not flag.get())
+                if option["command"]:
+                    option["command"]()
+
+            toggle(home[3])
+            toggle(home[2])
+            self.assertEqual(alerts.scene_filters(), (False, False, True))
+            self.assertEqual(thread.call_args.kwargs["args"][2], {ui.STAR, ui.KING})
+            toggle(home[2])
+            self.assertFalse(home[2]["variable"].get())
+            self.assertEqual(thread.call_args.kwargs["args"][2], {ui.KING})
+            page = Yacha.__new__(Yacha)
+            page.mode, page.spawns, page.status = "天地", alerts, Mock()
+            page.begin(None)
+            self.assertIn("妖王", page.status.configure.call_args.kwargs["text"])
+            toggle(home[3])
+            thread.reset_mock()
+            toggle(tab[0])
+            self.assertTrue(home[0]["variable"].get())
+            self.assertEqual(alerts.scene_filters(), (True, False, False))
+            thread.assert_not_called()
+            toggle(home[1])
+            self.assertEqual(thread.call_args.kwargs["args"][2], {ui.DISHA})
+            self.assertEqual(alerts.scene_filters(), (True, True, False))

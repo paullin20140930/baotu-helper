@@ -124,7 +124,8 @@ class Yacha:
     mode = "梦魇夜叉"
     scene = manual = None
 
-    def __init__(self, frame, mode="梦魇夜叉"):
+    def __init__(self, frame, mode="梦魇夜叉", spawns=None):
+        self.spawns = spawns
         self.mode = mode
         self.frame = frame
         self.timer = self.stop_event = self.overlay = None
@@ -146,7 +147,7 @@ class Yacha:
         self.chat = tk.BooleanVar(value=mode == "梦魇夜叉")
         self.options = []
         if mode == "梦魇夜叉":
-            option = tk.Checkbutton(bar, text="系统公告提醒", variable=self.chat, bg=BG)
+            option = tk.Checkbutton(bar, text="夜叉公告提醒", variable=self.chat, bg=BG)
             option.pack(side="left")
             self.options.append(option)
             self.manual = button(frame, "手动开启画面检测（5 分钟）", self.start_scene)
@@ -157,13 +158,9 @@ class Yacha:
         if mode == "天地":
             filters = tk.Frame(frame, bg=BG)
             filters.pack(fill="x", padx=22, pady=(0, 10))
-            self.sky = tk.BooleanVar(value=True)
-            self.earth = tk.BooleanVar(value=True)
-            self.stars = tk.BooleanVar(value=False)
-            for title, var in [("天罡星", self.sky), ("地煞星", self.earth), ("二十八星宿", self.stars)]:
-                option = tk.Checkbutton(filters, text=title, variable=var, bg=BG)
-                option.pack(side="left", padx=3)
-                self.options.append(option)
+            self.options = self.spawns.controls(filters)
+            self.start.configure(text="开始场景监控")
+            label(frame, "场景监控沿用首页的星宿设置。星宿和妖王公告可在首页开关。", 10, MUTED).pack(anchor="w", padx=22)
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
         label(frame, "开始后请在 3 秒内切回游戏。监控前台游戏窗口，切走自动暂停。", 10, MUTED).pack(anchor="w", padx=22, pady=6)
@@ -185,13 +182,13 @@ class Yacha:
         self.timer = self.stop_event = self.overlay = self.target = None
         self.notice_until = 0
         self.clear_marks()
-        self.start.configure(text="开始监控")
+        self.start.configure(text="开始场景监控" if self.mode == "天地" else "开始监控")
         self.file.configure(state="normal")
         for option in getattr(self, "options", ()):
             option.configure(state="normal")
         self.preview.configure(image="", text=f"{self.mode} · 发现时标出名字的位置，请手动操作。")
         self.preview.image = None
-        self.status.configure(text="未监控 · 可先测试一张游戏截图")
+        self.status.configure(text="场景监控未开启" if self.mode == "天地" else "未监控 · 可先测试一张游戏截图")
         return True
 
     def play_sound(self):
@@ -240,9 +237,9 @@ class Yacha:
     def begin(self, path):
         self.filters = ()
         if self.mode == "天地":
-            self.filters = (self.sky.get(), self.earth.get(), self.stars.get())
+            self.filters = self.spawns.scene_filters()
             if not any(self.filters):
-                self.status.configure(text="请至少勾选一种星。")
+                self.status.configure(text="请勾选天罡、地煞，或在首页开启星宿。妖王只提供公告提醒。")
                 return
             for option in self.options:
                 option.configure(state="disabled")
@@ -254,7 +251,7 @@ class Yacha:
         self.events = Queue()
         self.alerts = Alerts()
         self.file.configure(state="disabled")
-        self.start.configure(text="停止")
+        self.start.configure(text="停止场景监控" if self.mode == "天地" else "停止")
         self.preview.configure(image="", text="等待识别…")
         self.preview.image = None
         self.countdown(0 if path else 3, path)
