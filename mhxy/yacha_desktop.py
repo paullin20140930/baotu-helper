@@ -136,11 +136,11 @@ class Yacha:
         bar.pack(fill="x", padx=22, pady=16)
         self.start = button(bar, "开始监控", self.toggle)
         self.start.pack(side="left")
-        self.file = button(bar, "测试截图", self.test_image, MUTED)
+        self.file = button(bar, "测试截图", self.test_image, "secondary")
         self.file.pack(side="left", padx=10)
         self.sound = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="发现时响铃", variable=self.sound, bg=BG).pack(side="left")
-        button(bar, "试听", self.play_sound, MUTED).pack(side="left", padx=6)
+        button(bar, "试听", self.play_sound, "secondary").pack(side="left", padx=6)
         self.audio_status = label(bar, "", 10, MUTED)
         self.audio_status.pack(side="left")
         self.history = []

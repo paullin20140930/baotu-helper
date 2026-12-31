@@ -46,7 +46,7 @@ class Treasure:
         self.position.pack(side="left")
         self.start_button = button(top, "开始扫描", self.start)
         self.start_button.pack(side="right")
-        self.finish_button = button(top, "结束并生成清单", self.finish, MUTED)
+        self.finish_button = button(top, "结束并生成清单", self.finish, "secondary")
         self.finish_button.pack(side="right", padx=10)
         self.status = label(frame, "点击开始后，切回游戏，将鼠标悬停在宝图上，开启 Caps Lock 后单按 S。", 11, JADE)
         self.status.pack(anchor="w", padx=20)
@@ -55,7 +55,7 @@ class Treasure:
         controls = tk.Frame(frame, bg=BG)
         controls.pack(side="bottom", fill="x", padx=20, pady=12)
         for title, cmd in [("跳过", "skip"), ("撤销", "undo"), ("修订上一张", "edit"), ("下一包", "next")]:
-            button(controls, title, lambda c=cmd: self.act(c), MUTED).pack(side="left", padx=3)
+            button(controls, title, lambda c=cmd: self.act(c), "secondary").pack(side="left", padx=3)
         self.count = label(controls, "已记录 0 张", 11, INK, "bold")
         self.count.pack(side="right")
         area = tk.Frame(frame, bg="white")

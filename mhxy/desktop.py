@@ -7,11 +7,10 @@ from .dialogs import messagebox
 
 from .floating import Floating
 from .game import GameControls
-from .navigation import FEATURES, FeatureCard, Navigation
+from .navigation import BORDER, FEATURES, FONT, INK, JADE, MUTED, FeatureCard, Navigation
 from .update_ui import Updates
 
-BG, INK, MUTED, JADE = "#f1f5f8", "#143447", "#496476", "#08766e"
-FONT = "Microsoft YaHei UI"
+BG = "#eff5f5"
 BASE = Path(__file__).resolve().parents[1]
 
 
@@ -20,10 +19,16 @@ def label(parent, text, size=11, color=INK, weight="normal", **kwargs):
                     font=(FONT, size, weight), **kwargs)
 
 
-def button(parent, text, command, color=JADE):
+def button(parent, text, command, role="primary"):
+    bg, fg, active = {
+        "primary": (JADE, "white", "#055e58"),
+        "secondary": ("#e7eff2", INK, "#d7e5ea"),
+        "danger": ("#fcece6", "#963e28", "#f7d9ce"),
+    }[role]
     return tk.Button(parent, text=text, command=command, font=(FONT, 10, "bold"),
-                     bg=color, fg="white", activebackground=INK, activeforeground="white",
-                     cursor="hand2", relief="flat", padx=16, pady=8, bd=0)
+                     bg=bg, fg=fg, activebackground=active, activeforeground=fg,
+                     disabledforeground="#b5d6d2" if role == "primary" else "#707c81",
+                     cursor="hand2", relief="flat", padx=13, pady=8, bd=0)
 
 
 class Assistant:
@@ -46,12 +51,12 @@ class Assistant:
         area = tk.Frame(frame, bg=BG)
         area.pack(fill="both", expand=True, padx=20, pady=14)
         header = tk.Frame(area, bg="white", padx=14, pady=10,
-                          highlightthickness=1, highlightbackground="#d9e4ed")
+                          highlightthickness=1, highlightbackground=BORDER)
         header.pack(fill="x")
         info = tk.Frame(header, bg="white")
         heading = tk.Frame(info, bg="white")
         heading.pack(anchor="w")
-        label(heading, "游戏启动", 13, INK, "bold").pack(side="left")
+        label(heading, "游戏控制", 13, INK, "bold").pack(side="left")
         tk.Button(heading, text="运行日志", command=lambda: self.game.show_launch_log(),
                   relief="flat", bg="white", fg=JADE, cursor="hand2").pack(side="left", padx=6)
         status = label(info, "", 10, MUTED, justify="left")
@@ -60,7 +65,10 @@ class Assistant:
         controls.pack(side="right")
         self.game = GameControls(controls, status, button)
         info.pack(side="left", fill="x", expand=True)
-        label(area, "常用功能", 13, INK, "bold").pack(anchor="w", pady=(12, 3))
+        section = tk.Frame(area, bg=BG)
+        section.pack(fill="x", pady=(12, 3))
+        label(section, "常用功能", 13, INK, "bold").pack(side="left")
+        tk.Frame(section, bg=BORDER, height=1).pack(side="left", fill="x", expand=True, padx=(12, 0))
         footer = tk.Frame(area, bg=BG)
         footer.pack(side="bottom", fill="x")
         self.updates = Updates(self, BASE, footer)
@@ -211,7 +219,7 @@ class Hotkeys:
         controls.pack(fill="x", pady=(16, 0))
         self.toggle = button(controls, "启动快捷键", self.switch)
         self.toggle.pack(side="left")
-        button(controls, "停止", self.stop, MUTED).pack(side="left", padx=10)
+        button(controls, "停止", self.stop, "secondary").pack(side="left", padx=10)
         label(panel, "如果游戏以管理员身份运行，请退出助手，右键主程序选择「以管理员身份运行」。", 10, MUTED).pack(anchor="w", pady=(12, 0))
 
     def update_mode(self):

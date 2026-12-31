@@ -522,8 +522,8 @@ class GameControls:
         self.log = None
         self.launched_windows = {}
         self.buttons = [
-            button(header, "启动设置", self.configure, "#496476"),
-            button(header, "一键退出游戏", self.quit_games, "#944531"),
+            button(header, "启动设置", self.configure, "secondary"),
+            button(header, "一键退出游戏", self.quit_games, "danger"),
             button(header, "一键启动", self.launch),
         ]
         for control in self.buttons:

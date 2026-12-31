@@ -2,7 +2,11 @@
 import tkinter as tk
 
 FONT = "Microsoft YaHei UI"
-INK = "#143447"
+INK = "#153643"
+NAV = "#102f39"
+JADE = "#08766e"
+MUTED = "#486473"
+BORDER = "#d3e3e3"
 FEATURES = {
     "打图": ("扫描藏宝图，整理包裹", "#08766e", "#e0f5ef"),
     "摆摊": ("采集报价，查看行情", "#2564a0", "#e6f0fc"),
@@ -35,7 +39,7 @@ def draw_icon(canvas, name, color):
         points = [(6, 25), (15, 13), (24, 24), (32, 8)]
         line(*[v for pair in points for v in pair])
         for x, y in points:
-            canvas.create_oval(x-3, y-3, x+3, y+3, outline=color, width=2, fill=canvas["bg"])
+            canvas.create_oval(x-3, y-3, x+3, y+3, outline=color, width=2, fill="white")
     elif name == "梦魇夜叉":
         line(21, 6, 7, 8, 3, 24, 15, 35, 30, 31, 33, 22, 24, 28, 12, 18, 21, 6,
              smooth=True)
@@ -56,20 +60,31 @@ def activate(widget, command):
         widget.bind(key, lambda _: command())
 
 
+def mountain_mark(parent):
+    mark = tk.Canvas(parent, width=38, height=34, bg=NAV, highlightthickness=0)
+    mark.create_oval(20, 3, 32, 15, fill="#ffd58a", outline="")
+    mark.create_polygon(1, 26, 14, 8, 22, 19, 26, 14, 37, 26,
+                        fill="#46baa9", outline="")
+    mark.create_polygon(1, 26, 14, 15, 19, 21, 12, 26, fill="#b5f1df", outline="")
+    mark.create_line(7, 30, 30, 30, fill="#80d9c9", width=2, capstyle="round")
+    return mark
+
+
 class Navigation:
     def __init__(self, root, show):
-        bar = tk.Frame(root, bg=INK, padx=14)
+        bar = tk.Frame(root, bg=NAV, padx=14)
         bar.pack(fill="x")
-        tk.Label(bar, text="梦幻助手", bg=INK, fg="white", font=(FONT, 15, "bold")
-                 ).grid(row=0, column=0, padx=(4, 18), pady=9)
+        mountain_mark(bar).grid(row=0, column=0)
+        tk.Label(bar, text="梦幻助手", bg=NAV, fg="white", font=(FONT, 15, "bold")
+                 ).grid(row=0, column=1, padx=(6, 14), pady=9)
         self.tabs = {}
         self.current = None
-        for index, name in enumerate(("首页", *FEATURES), 1):
+        for index, name in enumerate(("首页", *FEATURES), 2):
             bar.columnconfigure(index, weight=1, uniform="tabs")
-            tab = tk.Label(bar, text=name, font=(FONT, 11, "bold"), bg=INK, fg="#cee0eb",
-                           highlightthickness=1, highlightcolor="#8ae4d0", highlightbackground=INK)
+            tab = tk.Label(bar, text=name, font=(FONT, 11, "bold"), bg=NAV, fg="#cee0eb",
+                           highlightthickness=1, highlightcolor="#8ae4d0", highlightbackground=NAV)
             tab.grid(row=0, column=index, sticky="nsew")
-            mark = tk.Frame(bar, height=3, bg=INK)
+            mark = tk.Frame(bar, height=3, bg=NAV)
             mark.grid(row=1, column=index, sticky="ew")
             self.tabs[name] = tab, mark
             activate(tab, lambda n=name: show(n))
@@ -79,9 +94,9 @@ class Navigation:
     def paint(self, name, hover=False):
         tab, mark = self.tabs[name]
         current = self.current == name
-        bg = "#224e60" if current else "#1d4255" if hover else INK
+        bg = "#195450" if current else "#20434c" if hover else NAV
         tab.configure(bg=bg, highlightbackground=bg, fg="white" if current or hover else "#cee0eb")
-        mark.configure(bg="#62dbc0" if current else INK)
+        mark.configure(bg="#79e3c6" if current else NAV)
 
     def select(self, name):
         self.current = name
@@ -92,17 +107,20 @@ class Navigation:
 class FeatureCard(tk.Frame):
     def __init__(self, parent, name, command):
         description, color, tint = FEATURES[name]
-        super().__init__(parent, bg="white", highlightthickness=1, highlightbackground="#d9e4ed",
+        super().__init__(parent, bg="white", highlightthickness=1, highlightbackground=BORDER,
                          highlightcolor=color, padx=14, pady=10)
         self.columnconfigure(1, weight=1)
         for row in (0, 1):
             self.rowconfigure(row, weight=1)
-        icon = tk.Canvas(self, width=38, height=38, bg=tint, highlightthickness=0)
+        icon = tk.Canvas(self, width=48, height=48, bg="white", highlightthickness=0)
         icon.grid(row=0, column=0, rowspan=2, padx=(0, 12))
+        disc = icon.create_oval(0, 0, 48, 48, fill=tint, outline="")
         draw_icon(icon, name, color)
+        icon.move("all", 5, 5)
+        icon.move(disc, -5, -5)
         title = tk.Label(self, text=name, bg="white", fg=INK, font=(FONT, 14, "bold"))
         title.grid(row=0, column=1, sticky="sw")
-        desc = tk.Label(self, text=description, bg="white", fg="#526b7e", font=(FONT, 10))
+        desc = tk.Label(self, text=description, bg="white", fg=MUTED, font=(FONT, 10))
         desc.grid(row=1, column=1, sticky="nw")
         arrow = tk.Label(self, text="›", fg=color, bg="white", font=(FONT, 17))
         arrow.grid(row=0, column=2, rowspan=2)
@@ -112,8 +130,11 @@ class FeatureCard(tk.Frame):
             child.bind("<ButtonRelease-1>", lambda _: command())
 
         def highlight(on):
-            bg = "#f7fbfe" if on else "white"
-            self.configure(bg=bg, highlightbackground=color if on else "#d9e4ed")
+            bg = tint if on else "white"
+            icon.configure(bg=bg)
+            icon.itemconfigure(disc, fill="white" if on else tint)
+            title.configure(fg=color if on else INK)
+            self.configure(bg=bg, highlightbackground=color if on else BORDER)
             for widget in (title, desc, arrow):
                 widget.configure(bg=bg)
 
@@ -123,11 +144,11 @@ class FeatureCard(tk.Frame):
         self.icon, self.desc, self.arrow = icon, desc, arrow
 
     def fit(self, width):
-        narrow = width < 285
+        narrow = width < 295
         self.configure(padx=7 if narrow else 14)
         self.icon.grid_configure(padx=(0, 5 if narrow else 12))
         if narrow:
             self.arrow.grid_remove()
         else:
             self.arrow.grid()
-        self.desc.configure(wraplength=max(95, width - (73 if narrow else 115)))
+        self.desc.configure(wraplength=max(95, width - (83 if narrow else 125)))
