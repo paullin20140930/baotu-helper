@@ -30,6 +30,27 @@ def slot_picker(parent, selected, fixed=False):
     return picker
 
 
+def attribute_editor(parent, initial):
+    editor = tk.Text(parent, width=48, height=10, undo=True, autoseparators=True, maxundo=100)
+    editor.insert("1.0", initial)
+    editor.edit_reset()  # Undo should never remove the initial OCR result.
+
+    def shortcut(event):
+        action = {"a": "SelectAll", "c": "Copy", "v": "Paste", "x": "Cut",
+                  "z": "Undo", "y": "Redo"}.get(event.keysym.lower())
+        if action == "SelectAll":
+            editor.tag_add("sel", "1.0", "end-1c")
+            return "break"
+        if action:
+            if action == "Undo" and event.state & 1:
+                action = "Redo"
+            editor.event_generate(f"<<{action}>>")
+            return "break"
+
+    editor.bind("<Control-KeyPress>", shortcut)
+    return editor
+
+
 def action(parent, title, command):
     ttk.Button(parent, text=title, command=command).pack(side="left", padx=2)
 
@@ -256,9 +277,8 @@ class GearPage:
         name.pack(side="left")
         name.insert(0, item["name"])
         ttk.Label(form, text="常驻属性（可同一行输入多项，如 速度 +1.5 气血 +10）").pack(anchor="w")
-        stats = tk.Text(form, width=48, height=10)
+        stats = attribute_editor(form, item["stats"])
         stats.pack(fill="both", expand=True)
-        stats.insert("end", item["stats"])
         ttk.Label(form, text="备注 / 原始识别（临时符、套装及条件效果不计入总值）").pack(anchor="w")
         notes = tk.Text(form, width=48, height=6)
         notes.pack(fill="both", expand=True)

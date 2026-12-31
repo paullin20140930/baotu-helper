@@ -60,6 +60,22 @@ class GearTests(unittest.TestCase):
             parts = compare({BASE: {"武器": weapon}})[BASE][1]
             self.assertEqual(parts["武器"]["命中"], ["命中+809", "命中+4"])
 
+    def test_editor_shortcuts(self):
+        from unittest.mock import Mock, patch
+        from mhxy.gear_ui import attribute_editor
+        with patch("mhxy.gear_ui.tk.Text") as create:
+            editor = attribute_editor(None, "速度+48")
+            self.assertTrue(create.call_args.kwargs["undo"])
+            editor.edit_reset.assert_called_once()
+            handler = editor.bind.call_args.args[1]
+            self.assertEqual(handler(Mock(keysym="a", state=4)), "break")
+            editor.tag_add.assert_called_once_with("sel", "1.0", "end-1c")
+            for key, action in zip("Cvxzy", ["Copy", "Paste", "Cut", "Undo", "Redo"]):
+                self.assertEqual(handler(Mock(keysym=key, state=4)), "break")
+                editor.event_generate.assert_called_with(f"<<{action}>>")
+            handler(Mock(keysym="Z", state=5))
+            editor.event_generate.assert_called_with("<<Redo>>")
+
     def test_sort_fragments(self):
         from mhxy.gear import parse_boxes
         def fragment(x, y, text):
