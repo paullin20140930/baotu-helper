@@ -55,3 +55,11 @@ class StarTests(unittest.TestCase):
         self.assertEqual(reader.update(chat, kinds, when, 1), [
             (DISHA, ("方寸山", "狮驼岭", "花果山", "龙宫", "蓬莱仙岛",
                      "长寿郊外", "小西天", "柳林坡", "碗子山", "波月洞"))])
+
+    def test_disha_full_desktop(self):
+        from mhxy.ocr import create_engine
+        chat = load_rgb(NOTICES / "disha_huaguoshan.jpg")[:, :570]
+        reader = Reader(create_engine())
+        events = reader.update(chat, {STAR, KING, DISHA}, datetime(2026, 1, 1, 12, 30), 0, preview=True)
+        self.assertEqual(events, [(DISHA, ("花果山", "比丘国", "长寿郊外", "小西天", "女儿村",
+                                          "魔王寨", "碗子山", "波月洞", "女娲神迹"))])
