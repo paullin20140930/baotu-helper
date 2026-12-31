@@ -22,6 +22,14 @@ def combo(parent, width, callback):
     return widget
 
 
+def slot_picker(parent, selected, fixed=False):
+    picker = ttk.Combobox(parent, values=SLOTS, width=12,
+                          state="disabled" if fixed else "readonly")
+    picker.set(selected if selected in SLOTS else "请选择部位")
+    picker.pack(side="left", padx=3)
+    return picker
+
+
 def action(parent, title, command):
     ttk.Button(parent, text=title, command=command).pack(side="left", padx=2)
 
@@ -243,10 +251,7 @@ class GearPage:
         ttk.Label(form, text=f"保存到「{plan}」 · 请对照原图核对漏项和数字", foreground="#08766e").pack(anchor="w")
         row = ttk.Frame(form)
         row.pack(fill="x", pady=5)
-        slot = combo(row, 10, lambda: None)
-        slot.set(item["slot"])
-        if fixed:
-            slot.config(state="disabled")
+        slot = slot_picker(row, item["slot"], fixed)
         name = ttk.Entry(row, width=24)
         name.pack(side="left")
         name.insert(0, item["name"])

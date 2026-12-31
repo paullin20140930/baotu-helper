@@ -68,6 +68,19 @@ class GearTests(unittest.TestCase):
                               fragment(5, 22, "防御+40"), fragment(5, 0, "追星踏月")], 1)
         self.assertEqual(result["stats"].splitlines(), ["防御+40", "敏捷+23", "速度+48"])
 
+    def test_slot_picker(self):
+        from unittest.mock import patch
+        from mhxy.gear import SLOTS
+        from mhxy.gear_ui import slot_picker
+        with patch("mhxy.gear_ui.ttk.Combobox") as create:
+            for selected in ("", "武器", "腰带", "鞋子"):
+                picker = slot_picker(None, selected)
+                self.assertEqual(create.call_args.kwargs["values"], SLOTS)
+                self.assertEqual(create.call_args.kwargs["state"], "readonly")
+                picker.set.assert_called_with(selected or "请选择部位")
+            slot_picker(None, "武器", fixed=True)
+            self.assertEqual(create.call_args.kwargs["state"], "disabled")
+
     def test_values(self):
         self.assertEqual(values("体质-2\n速度+1.5\n速度+2\n抵抗封印命中率+7%"),
                          {"体质": -2, "速度": Decimal("3.5"), "抵抗封印命中率%": 7})
