@@ -184,7 +184,7 @@ class Yacha:
         label(frame, "开始后请在 3 秒内切回游戏。" + hint, 10, MUTED).pack(anchor="w", padx=22, pady=6)
         self.preview = label(frame, "", 14, MUTED)
         self.preview.pack(expand=True, fill="both", padx=22, pady=12)
-        self.leave()
+        self.shutdown()
 
     def bind_status(self):
         if self.keys.target:
@@ -225,6 +225,14 @@ class Yacha:
         self.key_hint.configure(text="仅绑定状态无需开启监控。按键和显示文字可在「状态快捷键」中设置。")
 
     def leave(self):
+        # Keep live monitoring and independent status bindings across navigation.
+        if self.stop_event is not None or (self.keys and
+                (self.keys.target or self.bind_timer is not None)):
+            return True
+        # A static screenshot preview/overlay is not a live monitor.
+        return self.shutdown()
+
+    def shutdown(self):
         if self.keys:
             self.reset_status()
         return self.stop_monitor()

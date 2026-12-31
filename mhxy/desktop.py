@@ -9,6 +9,8 @@ from .floating import Floating
 from .game import GameControls
 from .navigation import BORDER, FEATURES, FONT, INK, JADE, MUTED, FeatureCard, Navigation
 from .update_ui import Updates
+from .ui_state import UIState, PAGE_IDS, SPAWN_IDS
+import re
 
 BG = "#eff5f5"
 BASE = Path(__file__).resolve().parents[1]
@@ -44,8 +46,68 @@ class Assistant:
         self.body.pack(fill="both", expand=True)
         self.pages = {}
         self.active = None
+        self.ui_state = UIState()
         self.show("首页")
+        saved = self.ui_state.data.get("active_page")
+        target = next((name for name in FEATURES if PAGE_IDS.get(name) == saved), None)
+        if target:
+            try:
+                self.show(target)
+            except Exception:
+                self.ui_state.log.exception("Cannot restore page")
+                self.show("首页")
+        self.ui_state.register("active_page", lambda: PAGE_IDS.get(self.active, "home"),
+                               lambda _: None, lambda v: v in PAGE_IDS.values())
+        self.ui_state.register("geometry", root.geometry, root.geometry,
+                               lambda v: isinstance(v, str) and bool(re.fullmatch(r"[0-9]{1,4}x[0-9]{1,4}[+-][0-9]{1,5}[+-][0-9]{1,5}", v))
+                               and 820 <= int(v.split("x")[0]) <= root.winfo_screenwidth()
+                               and 510 <= int(re.split(r"[+-]", v.split("x")[1])[0]) <= root.winfo_screenheight()
+                               and 0 <= int(re.findall(r"[+-][0-9]+", v)[0]) < root.winfo_screenwidth()-100
+                               and 0 <= int(re.findall(r"[+-][0-9]+", v)[1]) < root.winfo_screenheight()-100)
+        self.root.after(500, self.persist_ui)
         self.floating = Floating(self)
+
+    def persist_ui(self):
+        self.ui_state.save()
+        self.refresh_monitor_status()
+        self.root.after(500, self.persist_ui)
+
+    def refresh_monitor_status(self):
+        parts = []
+        for name in ("天地", "梦魇夜叉"):
+            entry = self.pages.get(name)
+            running = entry is not None and entry[1].stop_event is not None
+            parts.append(name + ("：监控已开启" if running else "：未开启"))
+        self.monitor_status.configure(text="    |    ".join(parts))
+
+    def restore_page_preferences(self, name, page):
+        state = self.ui_state
+        if name == "首页":
+            for kind, var in self.spawns.flags.items():
+                if kind in SPAWN_IDS:
+                    state.variable("spawn." + SPAWN_IDS[kind], var, bool)
+            self.spawns.change()
+        elif name in ("天地", "梦魇夜叉"):
+            prefix = PAGE_IDS[name]
+            state.variable(prefix + ".sound", page.sound, bool)
+            if name == "梦魇夜叉":
+                state.variable(prefix + ".chat", page.chat, bool)
+                page.sync_manual()
+        elif name == "摆摊":
+            state.combo("market.kind", page.kind)
+            state.combo("market.period", page.period)
+            state.variable("market.search", page.search, str)
+        elif name == "装备":
+            state.combo("gear.role", page.role)
+            page.switch(page.role.get())
+            state.combo("gear.plan", page.plan)
+            state.combo("gear.reference", page.reference)
+            state.variable("gear.only", page.only, bool)
+            page.refresh()
+        elif name == "仓库":
+            state.variable("warehouse.role", page.role, str)
+            state.variable("warehouse.query", page.query, str)
+            page.refresh()
 
     def home(self, frame):
         area = tk.Frame(frame, bg=BG)
@@ -74,6 +136,9 @@ class Assistant:
         self.updates = Updates(self, BASE, footer)
         from .spawn_ui import SpawnAlerts
         self.spawns = SpawnAlerts(self.root, area)
+        self.monitor_status = label(area, "", 10, MUTED)
+        self.monitor_status.pack(anchor="w", pady=(4, 0))
+        self.refresh_monitor_status()
         grid = tk.Frame(area, bg=BG)
         grid.pack(fill="both", expand=True)
         grid.grid_propagate(False)
@@ -143,6 +208,10 @@ class Assistant:
                 frame.destroy()
                 raise
             self.pages[name] = (frame, page)
+            try:
+                self.restore_page_preferences(name, page)
+            except Exception:
+                self.ui_state.log.exception("Cannot restore preferences for %s", name)
         if not self.leave():
             return
         self.active = name
@@ -182,6 +251,7 @@ class Assistant:
         mode = hot.update_mode() if hot and update_work else None
         if mode:
             (update_work / "hotkeys").write_text(mode, encoding="ascii")
+        self.ui_state.save()
         if self.leave():
             try:
                 if hot:
@@ -194,6 +264,10 @@ class Assistant:
                 self.show("首页")
                 self.restore_hotkeys(mode)
                 raise
+            for name in ("天地", "梦魇夜叉"):
+                entry = self.pages.get(name)
+                if entry is not None:
+                    entry[1].shutdown()
             if hasattr(self, "spawns"):
                 self.spawns.close()
             self.root.destroy()
