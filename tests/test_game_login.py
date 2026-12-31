@@ -123,3 +123,34 @@ class LoginTests(unittest.TestCase):
                 patch.object(game.time, "monotonic", side_effect=[0, 0, 0, 15]):
             game.wait_login(set(), 1, stop, game.Queue())
         self.assertEqual([call.args[0] for call in advance.call_args_list], [1, 2])
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_old_game_recreated_or_owned_windows_never_get_focus(self, dll):
+        user = dll.user32
+        user.EnumWindows.side_effect = lambda visit, _: all(visit(h, 0) for h in (1, 2))
+        user.GetAncestor.side_effect = lambda h, flag: {4: 1}.get(h.value, h.value)
+        pids = {1: 100, 3: 100, 4: 101, 5: 102}
+        with patch.object(game.ctypes, "WINFUNCTYPE", create=True, return_value=lambda f: f), \
+                patch.object(game, "caption", side_effect=lambda h: "" if h == 2 else "梦幻西游 ONLINE"), \
+                patch.object(game, "window_pid", side_effect=pids.get):
+            before = game.ExistingWindows(2)
+            for h in (1, 2, 3, 4):
+                self.assertIn(h, before)
+                game.advance_login(h, "game", None, game.Event(), set(), before=before)
+            self.assertNotIn(5, before)
+        user.ShowWindowAsync.assert_not_called()
+        user.SetForegroundWindow.assert_not_called()
+
+    def test_return_window_does_not_activate_or_move_old_game(self):
+        user = Mock()
+        user.GetForegroundWindow.return_value = 42
+        user.IsIconic.return_value = False
+        user.GetWindowLongW.return_value = 0
+        game.prepare_return_window(user, 42, 7)
+        assistant, launcher, *rest = user.SetWindowPos.call_args.args
+        self.assertEqual((assistant.value, launcher.value), (7, 42))
+        self.assertEqual(rest[-1] & 0x13, 0x13)
+        user.SetForegroundWindow.assert_not_called()
+        user.GetForegroundWindow.return_value = 99
+        game.prepare_return_window(user, 42, 7)
+        user.SetWindowPos.assert_called_once()

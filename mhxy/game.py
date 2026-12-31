@@ -99,6 +99,52 @@ def windows(launching=False, launcher=None):
     return result
 
 
+def window_pid(hwnd):
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return pid.value
+
+
+class ExistingWindows:
+    """Exclude pre-launch windows, including hidden ones and recreated game windows."""
+    def __init__(self, assistant):
+        user = ctypes.windll.user32
+        self.assistant = assistant
+        self.handles = set()
+        self.game_pids = set()
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def remember(hwnd, _):
+            self.handles.add(hwnd)
+            if TITLE.match(caption(hwnd)):
+                self.game_pids.add(window_pid(hwnd))
+            return True
+
+        if not user.EnumWindows(remember, 0):
+            raise ctypes.WinError()
+
+    def __contains__(self, hwnd):
+        if hwnd in self.handles:
+            return True
+        user = ctypes.windll.user32
+        user.GetAncestor.restype = wintypes.HWND
+        owner = user.GetAncestor(wintypes.HWND(hwnd), 3)  # GA_ROOTOWNER
+        pid = window_pid(hwnd)
+        return (not pid or pid in self.game_pids or owner in self.handles
+                or (owner and owner != hwnd and window_pid(owner) in self.game_pids))
+
+
+def prepare_return_window(user, launcher, assistant):
+    # When the launcher closes, prefer the assistant behind it over an old game.
+    # Don't activate, move, resize or promote the assistant to the topmost band.
+    if not assistant or user.GetForegroundWindow() != launcher:
+        return
+    handle, fallback = wintypes.HWND(launcher), wintypes.HWND(assistant)
+    if (user.IsWindowVisible(fallback) and not user.IsIconic(fallback)
+            and not user.GetWindowLongW(handle, -20) & 8):
+        user.SetWindowPos(fallback, handle, 0, 0, 0, 0, 0x0213)
+
+
 def request_close(targets, client):
     sent = set()
     for hwnd, path in targets.items():
@@ -108,7 +154,7 @@ def request_close(targets, client):
     return sent
 
 
-def advance_login(hwnd, path, engine, stop, clicked, target_path=None):
+def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()):
     from PIL import ImageGrab
     from .game_login import login_step
 
@@ -121,7 +167,7 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None):
         (path == target_path or stem == "mygame_x64r") and not TITLE.match(title))
     if not launcher and not TITLE.fullmatch(title):
         return "跳过非登录窗口"
-    if stop.is_set():
+    if hwnd in before or stop.is_set():
         return None
     if user.IsIconic(handle):
         user.ShowWindowAsync(handle, 9)
@@ -139,7 +185,7 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None):
         return None
 
     def current(target):
-        if not stop.is_set() and caption(target).strip() == title:
+        if not stop.is_set() and target not in before and caption(target).strip() == title:
             return identity(target, launching=True, launcher=target_path)
 
     image = ImageGrab.grab(bbox=box, all_screens=True)
@@ -150,6 +196,8 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None):
             or bounds(user, handle) != box):
         return None
     if point and (hwnd, path, step) not in clicked:
+        if step == "登录":
+            prepare_return_window(user, hwnd, getattr(before, "assistant", None))
         if click_button(user, hwnd, path, current, box, point):
             return step
         return "点击未完成，请保持窗口在前台"
@@ -184,7 +232,7 @@ def wait_login(before, total, stop, messages, launcher=None):
                         return
                     if h in ready:
                         continue
-                    result = advance_login(h, p, engine, stop, clicked, launcher)
+                    result = advance_login(h, p, engine, stop, clicked, launcher, before)
                     if result == "扫码就绪":
                         ready[h] = p
                     elif result in ("登录", "下一步", "扫码登录"):
@@ -276,7 +324,9 @@ class GameControls:
                 return
         try:
             self.launch_path = launcher_target(self.data["launcher"])
-            self.before = set(windows(launching=True, launcher=self.launch_path))
+            user = ctypes.windll.user32
+            user.GetAncestor.restype = wintypes.HWND
+            self.before = ExistingWindows(user.GetAncestor(wintypes.HWND(self.header.winfo_id()), 2))
         except OSError as exc:
             self.state(False, str(exc))
             return
