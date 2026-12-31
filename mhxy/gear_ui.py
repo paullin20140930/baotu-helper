@@ -209,9 +209,10 @@ class GearPage:
         attr = self.totals.selection()[0]
         lines = []
         for name in self.order:
-            items, parts, total = self.data[name]
-            sources = [f"{s}·{items[s]['name']} {parts[s][attr]:+}" for s in SLOTS if s in parts and parts[s][attr]]
-            lines.append(f"{name}  {attr} {total[attr]}   " + "  /  ".join(sources))
+            items, parts, _ = self.data[name]
+            sources = [f"{s}·{items[s]['name']} " + "、".join(parts[s][attr])
+                       for s in SLOTS if attr in parts.get(s, {})]
+            lines.append(f"{name}  " + ("  /  ".join(sources) or "无此属性"))
         self.show_detail("\n".join(lines))
 
     def manual(self):

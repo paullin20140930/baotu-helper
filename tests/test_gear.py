@@ -54,6 +54,12 @@ class GearTests(unittest.TestCase):
         self.assertEqual(restored.load("另一个角色"), {BASE: {}})
         self.assertEqual(restored.load(self.role)[BASE], {})
 
+    def test_separate_weapon_sources(self):
+        for lines in [["始中 +809 伤害 +400"], ["+809", "伤害+400"], ["命中", "+809", "伤害+400"]]:
+            weapon = parse(["四法青云", *lines, "符石：命中+4"])
+            parts = compare({BASE: {"武器": weapon}})[BASE][1]
+            self.assertEqual(parts["武器"]["命中"], ["命中+809", "命中+4"])
+
     def test_sort_fragments(self):
         from mhxy.gear import parse_boxes
         def fragment(x, y, text):

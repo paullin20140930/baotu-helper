@@ -247,10 +247,13 @@ def compare(plans):
     result = {}
     for name, changes in plans.items():
         items = {**plans[BASE], **changes}
-        parts = {slot: values(item["stats"]) for slot, item in items.items()}
+        parts = {}
         total = Counter()
-        for part in parts.values():
-            total.update(part)
+        for slot, item in items.items():
+            parts[slot] = {}
+            for attr, label, amount in terms(item["stats"]):
+                parts[slot].setdefault(attr, []).append(label)
+                total[attr] += amount
         result[name] = items, parts, total
     return result
 
