@@ -3,6 +3,7 @@ from pathlib import Path
 from queue import Queue
 from unittest.mock import patch
 
+from tests.fixture_paths import MARKET
 from mhxy.market.batch import combine, images, render
 from mhxy.market.session import additions, correct, thresholds
 from mhxy.market.desktop import run_scan
@@ -11,7 +12,7 @@ from mhxy.market.report import summaries
 
 class DesktopTests(unittest.TestCase):
     def test_batch(self):
-        folder = Path(__file__).parent / "fixtures/market/buy"
+        folder = MARKET / "buy"
         files = images([folder, folder])
         self.assertEqual(len(files), 2)
         events = Queue()

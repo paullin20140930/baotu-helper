@@ -1,10 +1,10 @@
 import os
 import unittest
 from collections import Counter
-from pathlib import Path
 
 from PIL import Image
 
+from tests.fixture_paths import MARKET, MARKET_REGRESSION
 from mhxy.market.report import advice, report
 from mhxy.market.scan import parse, scan
 from mhxy.ocr import create_engine
@@ -75,7 +75,7 @@ class MarketTests(unittest.TestCase):
 class ScreenshotTests(unittest.TestCase):
     def test_all_quotes(self):
         engine = create_engine()
-        root = Path(__file__).parent / "fixtures" / "market"
+        root = MARKET
         expected = [
             ("sell", 0, {
                 498888: "否定信仰",
@@ -140,7 +140,7 @@ class ScreenshotTests(unittest.TestCase):
         engine = create_engine()
         for prefix, (kind, prices) in cases.items():
             with self.subTest(prefix=prefix):
-                folder = Path(__file__).parent / "fixtures/market_regression" / kind
+                folder = MARKET_REGRESSION / kind
                 path, = folder.glob("{" + prefix + "*.jpg")
                 rows, issues = scan(path, engine)
                 self.assertEqual(Counter(rows), Counter(

@@ -29,18 +29,12 @@ pip install mss pillow numpy pynput rapidocr-onnxruntime
 - `mhxy/capture.py` 负责屏幕区域截图和 Windows DPI 设置。
 - `mhxy/ocr.py` 负责创建 RapidOCR 引擎和解析文本结果。需要文字位置的功能可以直接使用引擎返回的原始框坐标。
 - `mhxy/baotu/` 包含挖宝图专用逻辑。扫描流程和快捷键在 `scanner.py`，绿字处理在 `recognition.py`，地名匹配在 `locations.py`，模板读写和匹配在 `templates.py`。
+
 ## 测试截图放在哪里
 
-新增截图请放在对应的子目录，避免堆在仓库首页。只有第一行的示例图会随集成版发布。
+按[截图目录说明](../tests/fixtures/README.md)分类上传。测试统一从 `tests/fixture_paths.py` 读取目录。集成版只附带 `market/buy` 和 `market/sell` 中的五张示例图。
 
-| 目录 | 用途 |
-| --- | --- |
-| [market](../tests/fixtures/market/) | 5 张随包示例图，含 3 张出售、2 张求购 |
-| [market_regression](../tests/fixtures/market_regression/) | 摆摊实测图按 `buy/` 求购、`sell/` 出售分类。历史报告保留原截图文件名，便于核对 |
-| [tiandi](../tests/fixtures/tiandi/) | 天罡、地煞名牌 |
-| [yacha](../tests/fixtures/yacha/) | 夜叉名牌，系统公告放在 [notices](../tests/fixtures/yacha/notices/) |
-
-在仓库根目录运行 `python -m unittest discover -v`。如需同时验证真实截图的 OCR 结果，请先设置环境变量 `MARKET_OCR_TEST=1`。测试无需启动游戏或授权录屏。
+在仓库根目录运行 `python -m unittest discover -v`。需要覆盖全部实图时，同时设置 `MARKET_OCR_TEST=1` 和 `GEAR_OCR_TEST=1`。测试无需启动游戏或授权录屏。
 
 ## 发布集成版
 

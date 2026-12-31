@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 from queue import Queue
 from threading import Event
 import unittest
@@ -8,10 +7,11 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image
 
+from tests.fixture_paths import NOTICES
 from mhxy.notice import Notices, map_name, font_templates
 from mhxy.yacha_desktop import Yacha, observe
 
-SAMPLE = Path(__file__).parent / "fixtures/yacha/notices/spawn.jpg"
+SAMPLE = NOTICES / "yacha.jpg"
 
 
 class NoticeTests(unittest.TestCase):

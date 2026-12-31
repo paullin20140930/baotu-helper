@@ -4,14 +4,14 @@ from unittest.mock import Mock
 
 import numpy as np
 
+from tests.fixture_paths import TIANDI, load_rgb
 from mhxy.tiandi import Tiandi
-from tests.test_tiangang import ROOT, load
 
 
 class TiandiTests(unittest.TestCase):
     def test_filters_and_tracking(self):
-        earth = load(next(ROOT.glob("{0B54*jpg")))
-        sky = load("tianying.jpg")
+        earth = load_rgb(TIANDI / "dikuang.jpg")
+        sky = load_rgb(TIANDI / "tianying.jpg")
         detector = Tiandi()
         self.assertEqual(detector.detect(earth), [(602, 537, 48, 16)])
         self.assertEqual(detector.names, ["地狂星"])
@@ -25,7 +25,7 @@ class TiandiTests(unittest.TestCase):
         self.assertCountEqual(detector.names, ["天英星", "地狂星"])
 
     def test_disha_without_prefix(self):
-        rgb = load(next(ROOT.glob("{0B54*jpg")))[530:560, 520:660]
+        rgb = load_rgb(TIANDI / "dikuang.jpg")[530:560, 520:660]
         detector = Tiandi(sky=False)
         detector.engine = Mock(return_value=([], None))
         rgb[:, :82] = 0
@@ -37,7 +37,7 @@ class TiandiTests(unittest.TestCase):
 
     def test_small_suffix_requires_disha(self):
         detector = Tiandi(sky=False)
-        rgb = load("tianying.jpg")
+        rgb = load_rgb(TIANDI / "tianying.jpg")
         detector.engine = Mock(return_value=([["天英星", .98]], None))
         self.assertFalse(detector.detect(rgb))
         detector.engine.return_value = ([["地狂星", .92]], None)
@@ -46,7 +46,7 @@ class TiandiTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
     def test_dizhou_at_client_bottom(self):
-        rgb = load("dizhou_bottom.jpg")
+        rgb = load_rgb(TIANDI / "dizhou_bottom.jpg")
         detector = Tiandi()
         for bottom in range(813, 820):
             with self.subTest(bottom=bottom):
@@ -58,7 +58,7 @@ class TiandiTests(unittest.TestCase):
     def test_partial_star_still_requires_ocr_confirmation(self):
         detector = Tiandi(sky=False)
         detector.engine = Mock(return_value=([["地周星", .77]], None))
-        self.assertFalse(detector.detect(load("dizhou_bottom.jpg")[750:813, 500:650]))
+        self.assertFalse(detector.detect(load_rgb(TIANDI / "dizhou_bottom.jpg")[750:813, 500:650]))
         detector.engine.assert_called()
 
     def test_bottom_label_above_outline(self):

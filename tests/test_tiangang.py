@@ -1,23 +1,14 @@
 import unittest
-from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
+from tests.fixture_paths import SCENES, TIANDI, YACHA, load_rgb
 from mhxy.tiangang import Tiangang, templates
-
-ROOT = Path(__file__).parent / "fixtures/tiandi"
-
-
-def load(name):
-    with Image.open(ROOT / name) as im:
-        return np.array(im.convert("RGB"))
-
 
 class TiangangTests(unittest.TestCase):
     def test_templates_and_holdout(self):
         detector = Tiangang()
-        refs = templates(load("tianying.jpg"), load("tianxiong.jpg"))
+        refs = templates(load_rgb(TIANDI / "tianying.jpg"), load_rgb(TIANDI / "tianxiong.jpg"))
         for key, ref in refs.items():
             np.testing.assert_array_equal(ref, detector.glyphs[key])
         for file, name, x, y in [
@@ -27,7 +18,7 @@ class TiangangTests(unittest.TestCase):
             ("tianxiong_occluded.jpg", "天雄星", 266, 541),
         ]:
             with self.subTest(file=file):
-                frame = load(file)
+                frame = load_rgb(TIANDI / file)
                 self.assertEqual(detector.detect(frame), [(x, y, 39, 14)])
                 self.assertEqual(detector.names, [name])
                 shifted = np.roll(frame, (-33, 55), axis=(0, 1))
@@ -35,7 +26,7 @@ class TiangangTests(unittest.TestCase):
 
     def test_unknown_middle_and_missing_anchor(self):
         detector = Tiangang()
-        rgb = load("tianying.jpg")
+        rgb = load_rgb(TIANDI / "tianying.jpg")
         rgb[672:686, 442:455] = 100
         self.assertEqual(len(detector.detect(rgb)), 1)
         self.assertIn("待确认", detector.names[0])
@@ -44,12 +35,12 @@ class TiangangTests(unittest.TestCase):
 
     def test_other_npcs(self):
         detector = Tiangang()
-        for path in [*ROOT.glob("{0B54*jpg"), *(ROOT.parent / "yacha").glob("*.jpg")]:
-            self.assertFalse(detector.detect(load(path)))
+        for path in [TIANDI / "dikuang.jpg", *YACHA.glob("*.jpg"), *SCENES.glob("*.jpg")]:
+            self.assertFalse(detector.detect(load_rgb(path)))
 
     def test_separator_confirms_weak_tian_without_known_middle(self):
         detector = Tiangang()
-        frame = load("tianying_tree.jpg")
+        frame = load_rgb(TIANDI / "tianying_tree.jpg")
         frame[262:276, 257:270] = 100
         self.assertEqual(detector.detect(frame), [(244, 262, 39, 14)])
         self.assertIn("待确认", detector.names[0])
@@ -61,7 +52,7 @@ class TiangangTests(unittest.TestCase):
         self.assertFalse(detector.detect(frame))
 
     def test_visible_and_obscured_separators_together(self):
-        frame = np.vstack([load(name)[y-10:y+30, x-10:x+100]
+        frame = np.vstack([load_rgb(TIANDI / name)[y-10:y+30, x-10:x+100]
                            for name, x, y in [("tianying_tree.jpg", 244, 262),
                                               ("tianxiong.jpg", 215, 218)]])
         detector = Tiangang()

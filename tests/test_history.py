@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from tests.fixture_paths import MARKET
 from mhxy.market.batch import combine
 from mhxy.market.history import History, PERIODS
 from mhxy.market.scan import Review
@@ -89,7 +90,7 @@ class HistoryTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
     def test_real_market_restore(self):
-        folder = Path(__file__).parent / "fixtures/market"
+        folder = MARKET
         fresh, scans, _ = additions([folder], "auto", {}, lambda _: None)
         self.db.add(folder, fresh, scans)
         known, restored = History(self.file).load(folder, None)

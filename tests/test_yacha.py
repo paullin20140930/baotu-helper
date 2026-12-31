@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from tests.fixture_paths import TIANDI, YACHA
 from mhxy.yacha import Alerts, Detector, candidates, matches
 from mhxy.yacha_desktop import Yacha
 
@@ -55,9 +56,8 @@ class YachaTests(unittest.TestCase):
     def test_ocr(self):
         from mhxy.ocr import create_engine
         detector = Detector(create_engine())
-        for path in (Path(__file__).parent / "fixtures/tiandi").glob("{0B54*.jpg"):
-            with Image.open(path) as im:
-                self.assertFalse(detector.detect(np.asarray(im), limit=None))
+        with Image.open(TIANDI / "dikuang.jpg") as im:
+            self.assertFalse(detector.detect(np.asarray(im), limit=None))
         font = Path("/System/Library/Fonts/STHeiti Medium.ttc")
         if not font.exists():
             self.skipTest("合成样本需要本机黑体")
@@ -69,7 +69,7 @@ class YachaTests(unittest.TestCase):
 
     def test_real_nameplates_and_movement(self):
         from mhxy.yacha import shadow_edges
-        root = Path(__file__).parent / "fixtures/yacha"
+        root = YACHA
         engine = Mock(side_effect=AssertionError("template must not wait for OCR"))
         detector = Detector(engine)
         for i, (name, x, y, w, h) in enumerate([

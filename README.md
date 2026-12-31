@@ -47,4 +47,4 @@
 
 遇到启动问题先确认已完整解压，Windows 已安装 SP1、通用 C 运行库和兼容的 Visual C++ x64 运行库。当前版本在 macOS 交叉编译，Windows 7 界面与游戏联动仍需实机验证。
 
-[源码环境、测试与发布](docs/development.md)
+[源码环境、测试与发布](docs/development.md) · [截图分类与上传位置](tests/fixtures/README.md)
