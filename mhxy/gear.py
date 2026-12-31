@@ -17,12 +17,12 @@ ATTRS = """伤害 命中 防御 气血 魔法 灵力 速度 体质 力量 魔力
 气血回复效果 格挡值 抵抗封印命中率""".split()
 TOKEN = re.compile("(" + "|".join(sorted(ATTRS, key=len, reverse=True))
                    + r")([+-]\d+(?:\.\d+)?)(?:\[([+-]\d+)\])?(%?)")
-NAMES = {"乾坤帽": "头盔", "枫华戒": "戒指", "追星踏月": "鞋子", "四法青云": "武器",
+NAMES = {"八卦坠": "项链", "龙骨甲": "衣服", "乾坤帽": "头盔", "枫华戒": "戒指", "追星踏月": "鞋子", "四法青云": "武器",
          "芝兰佩": "佩饰", "翠叶环": "耳饰", "命魂之玉": "命魂之玉"}
 
 
 def clean(text):
-    return "".join(unicodedata.normalize("NFKC", text).split()).replace("【", "[").replace("】", "]")
+    return "".join(unicodedata.normalize("NFKC", text).split()).replace("【", "[").replace("】", "]").replace("法防", "法术防御")
 
 
 def parse(lines):
@@ -45,10 +45,11 @@ def parse(lines):
     text = re.sub(r"(\+\d+)\|(?=\[[+-]\d)", r"\1", text)
     text = text.replace("气咖", "气血").replace("时[+", "[+").replace("法杀防御", "法术防御")
     text = text.replace("气而+", "气血+").replace("气血±", "气血+")
-    text = re.sub(r"(符石|星位|星相互合|熔炼效果):", "", text)
+    text = re.sub(r"(符[石右]|待石|星位|星相互[合舍]|熔炼效果):", "", text)
+    text = text.replace("伤書+", "伤害+").replace("气面+", "气血+")
     text = re.sub(r"(防御|命中|伤害|气血|速度|敏捷)\|(?=[+-])", r"\1", text)
     if slot == "武器":
-        text = re.sub(r"\|([+]\d+)伤害", r"|命中\1伤害", text, count=1)
+        text = re.sub(r"\|(?:始中|命申)?([+]\d+)\|?伤害(?=[+-]\d)", r"|命中\1伤害", text, count=1)
     if slot == "鞋子":
         text = text.replace("捷+", "敏捷+").replace("敏敏捷", "敏捷")
     rows = []
@@ -56,6 +57,10 @@ def parse(lines):
         if "套装效果" in line and slot in SLOTS[6:10]:
             break
         if any(x in line for x in ("临时", "已生效", "未生效", "奇袭", ":", "制造者", "套装效果")):
+            continue
+        bonus = re.fullmatch(r"提升自身(\d+(?:\.\d+)?)点伤害", line)
+        if bonus and ("万里横行" in text or "符石组合" in text):
+            rows.append("伤害+" + bonus[1])
             continue
         reverse = re.fullmatch(r"([+-]\d+)(" + "|".join(ATTRS) + ")", line)
         if reverse:
@@ -77,8 +82,77 @@ def scan(image, engine):
     if max(image.size) < 900:
         pixels = cv2.resize(pixels, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         green = cv2.resize(green, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    first, second = [parse([row[1] for row in engine(img)[0] or []]) for img in (pixels, green)]
-    return reconcile(first, second)
+    boxes = engine(pixels)[0] or []
+    scale = pixels.shape[0]/image.height
+    first = parse([row[1] for row in boxes])
+    second = parse([row[1] for row in engine(green)[0] or []])
+    return recover_rows(image, boxes, reconcile(first, second), engine, scale)
+
+
+def recover_rows(image, boxes, reading, engine, scale):
+    """Re-read native 14px tooltip lines when the detector splits labels and numbers."""
+    import numpy as np
+    from PIL import Image
+    if not reading["slot"] or reading["slot"] == "命魂之玉":
+        return reading
+    rgb = np.asarray(image.convert("RGB")).astype("int16")
+    r, g, b = rgb.transpose(2, 0, 1)
+    green = g - np.maximum(r, b)
+    yellow = np.minimum(r, g) - b
+    anchors = [(int(box[0][0]/scale), int((box[0][1]+box[2][1])/(2*scale)), clean(text))
+               for box, text, _ in boxes]
+    left = next((x for x, _, t in anchors if reading["name"] == t), None)
+    if left is None:
+        return reading
+    # Wide tooltips wrap the lower part of the description into the left column.
+    if left > image.width * .45:
+        left = next((x + 2 for x, _, t in anchors if t.startswith(("耐久", "锻炼等级"))), left)
+    x = max(0, left-2)
+    candidates = set()
+    for bx, y, text in anchors:
+        if "+" in text and bx >= x-6 and bx < x+176 and "临时" not in text:
+            candidates.add(y)
+    # Recover whole missing lines in a continuous block of green rune text.
+    ink = green[:, x:x+176] > 60
+    active = np.flatnonzero(ink.sum(axis=1) > 5)
+    for run in np.split(active, np.where(np.diff(active) > 2)[0]+1):
+        if len(run) < 26 or not ink[run, :14].any():
+            continue
+        for y in range(int(run[0])+6, int(run[-1])-4, 14):
+            if not any(abs(y-other)<6 for other in candidates):
+                candidates.add(y)
+    extra = []
+    last = -10
+    for y in sorted(candidates):
+        if y-last < 7 or y < 7 or y+7 > len(rgb):
+            continue
+        band = np.s_[y-7:y+7, x:x+176]
+        if max((green[band] > 60).sum(), (yellow[band] > 60).sum()) < 35:
+            continue
+        last = y
+        def read(pixels):
+            strip = Image.fromarray(np.clip(pixels, 0, 255).astype("uint8")).convert("RGB")
+            rows, _ = engine(strip.resize((strip.width*4, 56)), use_det=False, use_cls=False)
+            return clean(rows[0][0]) if rows and rows[0][1] >= .60 else ""
+        line = read(rgb[band])
+        if not line or any(word in line for word in ("临时", "生效", "套装", "效果", "制造者")):
+            continue
+        if "/" in line or re.search(r"\d+:\d+", line):
+            continue
+        if "+" in line and line.count("+") > len(TOKEN.findall(line)) and "[" not in line:
+            for pixels in (green[band] + g[band]*.5, rgb[y-8:y+6, x:x+176], rgb[y-6:y+8, x:x+176]):
+                if not pixels.size:
+                    continue
+                enhanced = read(pixels)
+                if len(TOKEN.findall(enhanced)) > len(TOKEN.findall(line)):
+                    line = enhanced
+                    break
+        extra.append(line)
+    if not extra:
+        return reading
+    recovered = parse([reading["name"]] + extra)
+    recovered["slot"] = reading["slot"]
+    return reconcile(reading, recovered)
 
 
 def reconcile(first, second):

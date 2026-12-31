@@ -79,7 +79,7 @@ class GearTests(unittest.TestCase):
         engine = create_engine()
         for name, slot, expected in [
             ("帽子","头盔",{"魔法":80, "伤害":40}),
-            ("武器","武器",{"伤害":400}),
+            ("武器","武器",{"伤害":Decimal("401.5"), "力量":2, "命中":813, "法术防御":2}),
             ("戒指","戒指",{"伤害":45,"物理暴击等级":61}),
             ("饰品1","佩饰",{"气血":427,"防御":62}),
             ("饰品2","耳饰",{"伤害":61,"物理暴击等级":30,"法术防御":13}),
@@ -89,6 +89,30 @@ class GearTests(unittest.TestCase):
                 with Image.open(Path(__file__).resolve().parents[1] / (name + ".png.jpg")) as image:
                     result = scan(image, engine)
                 self.assertEqual(result["slot"], slot)
+                if name == "武器":
+                    self.assertEqual([v for v in result["stats"].splitlines() if v.startswith("命中")],
+                                     ["命中+809", "命中+4"])
                 totals = values(result["stats"])
                 for key, value in expected.items():
                     self.assertEqual(totals[key], value, result)
+
+    def test_magic_defense_alias_and_conditional_damage(self):
+        self.assertEqual(values("法防+2.5\n法术防御+2"), {"法术防御": Decimal("4.5")})
+        for line in ["与NPC战斗时提升自身4点伤害", "提升自身4点伤害（未生效）"]:
+            self.assertEqual(parse(["八卦坠", "万里横行", line])["stats"], "")
+
+    @unittest.skipUnless(os.environ.get("GEAR_OCR_TEST"), "slow equipment OCR")
+    def test_golden_tooltips(self):
+        from mhxy.ocr import create_engine
+        engine = create_engine()
+        folder = Path(__file__).parent / "fixtures" / "gear"
+        for file, name, slot, stats in [
+            ("necklace", "八卦坠", "项链", "灵力+128 气血+15 速度+1.5 力量+1 气血+10 法术防御+2 魔力+2 伤害+4"),
+            ("armor", "龙骨甲", "衣服", "防御+249 防御+26 速度+1.5 速度+1.5 速度+1.5 气血+15 气血+15 气血+15 法术防御+2.5 耐力+2"),
+            ("earring", "翠叶环", "耳饰", "法术防御+13 伤害+7[+24] 伤害+6[+24] 物理暴击等级+6[+24] 速度+4"),
+            ("ring", "枫华戒", "戒指", "伤害+12 伤害+9[+24] 物理暴击等级+6[+24] 物理暴击等级+7[+24] 速度+4"),
+        ]:
+            with self.subTest(file=file), Image.open(folder / (file + ".jpg")) as image:
+                result = scan(image, engine)
+                self.assertEqual((result["name"], result["slot"]), (name, slot))
+                self.assertCountEqual(result["stats"].splitlines(), stats.split())
