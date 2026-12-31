@@ -49,15 +49,26 @@ def login_step(image, launcher, engine):
     if launcher:
         point = launcher_button(image, engine)
         return ("登录", point) if point else ("等待启动器", None)
-    labels = {text.replace(" ", ""): box for box, text, score in engine(image)[0] or []
+    # Only accept the exact button label in the lower right of the login client.
+    x, y = int(image.width * .76), int(image.height * .80)
+    corner = image.crop((x, y, image.width, image.height))
+    for box, text, score in engine(corner)[0] or []:
+        if score >= .85 and text.replace(" ", "") == "下一步":
+            cx, cy = map(int, np.mean(box, axis=0))
+            if 0 < cx < corner.width and 0 < cy < corner.height:
+                return "下一步", (x + cx, y + cy)
+    # Only the central login panel is relevant. Keep coordinates window-relative.
+    left, top = image.width // 5, image.height // 4
+    panel = image.crop((left, top, image.width-left, image.height-top))
+    labels = {text.replace(" ", ""): box for box, text, score in engine(panel)[0] or []
               if score >= .70}
     if "扫码登录" in labels and "普通登录" in labels:
-        found, points = cv2.QRCodeDetector().detect(np.asarray(image.convert("L")))
+        found, points = cv2.QRCodeDetector().detect(np.asarray(panel.convert("L")))
         if found:
             x, y, size, _ = cv2.boundingRect(points)
-            if (.2 < (x+size/2)/image.width < .65 and .25 < (y+size/2)/image.height < .75
-                    and .07 < size/image.width < .4):
+            if ((left+x+size/2)/image.width < .65 and .07 < size/image.width < .4):
                 return "扫码就绪", None
         if not any("二维码" in text for text in labels):
-            return "扫码登录", tuple(map(int, np.mean(labels["扫码登录"], axis=0)))
+            cx, cy = map(int, np.mean(labels["扫码登录"], axis=0))
+            return "扫码登录", (left+cx, top+cy)
     return "等待登录页", None
