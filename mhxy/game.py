@@ -163,7 +163,7 @@ def request_close(targets, client):
     return sent
 
 
-def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=(), log=None):
+def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=(), log=None, launcher_only=False):
     from PIL import ImageGrab, ImageChops
     from .game_login import login_step
 
@@ -178,6 +178,8 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     dual = stem == "my_new" and not (TITLE.match(title) and not TITLE.fullmatch(title))
     launcher = dual or stem in {"mylauncher_x64r", "mypclauncher_x64r"} or (
         (path == target_path or stem == "mygame_x64r") and not TITLE.match(title))
+    if launcher_only and not launcher:
+        return "跳过非启动器窗口"
     if not launcher and not TITLE.fullmatch(title):
         return "跳过非登录窗口"
     if hwnd in before or stop.is_set():
@@ -205,10 +207,19 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     if user.GetForegroundWindow() != hwnd:
         return "无法前置，请点一下新窗口"
     image = ImageGrab.grab(bbox=box, all_screens=True)
-    step, point = login_step(image, launcher, engine)
-    if dual and step == "等待启动器" and TITLE.fullmatch(title):
+    started = time.monotonic()
+    def traced_engine(*args, **kwargs):
+        result = engine(*args, **kwargs)
+        if log and launcher_only:
+            rows = result[0] or []
+            log.record(f"PID {pid} OCR", repr([(str(t), round(float(c), 3)) for _, t, c in rows]))
+        return result
+    step, point = login_step(image, launcher, traced_engine)
+    if log and launcher_only:
+        log.record(f"PID {pid} 识别", f"HWND={hwnd}, title={title!r}, box={box}, foreground={user.GetForegroundWindow()}, step={step}, point={point}, elapsed={time.monotonic()-started:.2f}s")
+    if not launcher_only and dual and step == "等待启动器" and TITLE.fullmatch(title):
         step, point = login_step(image, False, engine)
-    elif step == "等待登录页" and (path == target_path or stem == "mygame_x64r"):
+    elif not launcher_only and step == "等待登录页" and (path == target_path or stem == "mygame_x64r"):
         step, point = login_step(image, True, engine)
     if current(hwnd) != path:
         return "识别期间窗口身份变化"
@@ -219,10 +230,12 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
             x, y = box[0] + point[0], box[1] + point[1]
             child = user.WindowFromPoint(wintypes.POINT(x, y))
             root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
+            if log:
+                log.record(f"PID {pid} 命中", f"target={hwnd}, root={root}, root_pid={window_pid(root) if root else None}, screen=({x},{y})")
             if root and root != hwnd and window_pid(root) == pid:
                 for key, candidates in getattr(before, "candidates", {}).values():
                     if key[0] == "launcher" and (hwnd, path) in candidates and (root, path) in candidates:
-                        if current(root) == path:
+                        if identity(root, launching=True, launcher=target_path) == path and root not in before:
                             return f"切换登录窗口:{root}"
         x, y = point
         patch = (max(0, x-15), max(0, y-8), min(image.width, x+15), min(image.height, y+8))
@@ -252,7 +265,7 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
                 root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
                 if root and root != hwnd and window_pid(root) == pid:
                     for key, candidates in getattr(before, "candidates", {}).values():
-                        if key[0] == "launcher" and (hwnd, path) in candidates and (root, path) in candidates and current(root) == path:
+                        if key[0] == "launcher" and (hwnd, path) in candidates and (root, path) in candidates and identity(root, launching=True, launcher=target_path) == path and root not in before:
                             return f"切换登录窗口:{root}"
             if step == "登录":
                 prepare_return_window(user, hwnd, getattr(before, "assistant", None))
@@ -359,6 +372,8 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
     cooldown = {}
     locked = {}
     deadline = time.monotonic() + 180
+    phase = 1
+    attempts = {}
     try:
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
@@ -369,10 +384,18 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 visible.update(candidates)
             ready = {h: p for h, p in ready.items() if visible.get(h) == p}
             reason = "等待游戏打开" if new else "未发现可操作的新窗口，请查看启动日志"
+            if phase == 1 and len(login_sent) >= total:
+                phase = 2
+                if log:
+                    log.record("阶段", f"登录点击已发送 {len(login_sent)}/{total}，开始处理客户端")
             for representative, path in new.items():
                 if stop.is_set():
                     return
                 key, candidates = groups.get(representative, (("window", representative), [(representative, path)]))
+                if phase == 1 and (key[0] != "launcher" or key in login_sent):
+                    continue
+                if phase == 2 and key[0] == "launcher":
+                    continue
                 if any(h in ready for h, _ in candidates):
                     continue
                 if time.monotonic() < cooldown.get(key, 0):
@@ -387,7 +410,12 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 guard = set(clicked)
                 if key in login_sent or len(login_sent) >= total:
                     guard.add((h, p, "登录"))
-                result = advance_login(h, p, engine, stop, guard, launcher, before, log)
+                attempts[key] = attempts.get(key, 0) + 1
+                if log:
+                    log.record(f"实例 {key} 尝试", f"#{attempts[key]} HWND={h} candidates={candidates} phase={phase}")
+                result = advance_login(h, p, engine, stop, guard, launcher, before, log, launcher_only=phase == 1)
+                if log:
+                    log.record(f"实例 {key} 结果", f"#{attempts[key]} {result}")
                 if log:
                     log.record(f"{h} {PureWindowsPath(p).name}", result or "窗口已变化")
                 if result and result.startswith("切换登录窗口:"):
@@ -437,8 +465,10 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 suffix = "" if placed == total else "部分窗口未平铺。"
                 messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
                 return
-            messages.put(f"{reason} · 扫码页 {len(ready)}/{total}")
+            messages.put(f"{reason} · 登录点击 {len(login_sent)}/{total}" if phase == 1 else f"{reason} · 扫码页 {len(ready)}/{total}")
             stop.wait(.25)
+        if log:
+            log.record("超时", f"登录点击={login_sent}, 尝试={attempts}")
         messages.put(f"等待超时，已识别 {len(ready)}/{total} 个扫码页，请手动继续。")
     except Exception:
         logging.exception("Login monitoring failed")
