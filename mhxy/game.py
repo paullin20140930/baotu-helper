@@ -738,33 +738,7 @@ class GameControls:
         user = ctypes.windll.user32
         if deadline is None:
             deadline = time.monotonic() + 5
-        try:
-            visible_games = windows()
-        except OSError as exc:
-            debug.record("退出验证", f"枚举失败，保留未确认窗口：{exc}")
-            visible_games = None
-        remaining = set()
-        now_hidden = set()
-        reasons = {}
-        for hwnd, (_, pid, _) in selected.items():
-            handle = wintypes.HWND(hwnd)
-            if not user.IsWindow(handle):
-                reasons[hwnd] = "句柄已销毁"
-                continue
-            current_pid = window_pid(hwnd)
-            path = visible_games.get(hwnd) if visible_games is not None else None
-            if (current_pid and current_pid != pid) or (path and path != client):
-                reasons[hwnd] = "原窗口身份已变化"
-                continue
-            # A shared mhtab process may keep hidden HWNDs alive. Require
-            # two consecutive samples, never just a missing title or path.
-            if visible_games is not None and not path and not user.IsWindowVisible(handle):
-                now_hidden.add(hwnd)
-                if hwnd in hidden:
-                    reasons[hwnd] = "连续两次不可见且不在游戏窗口列表"
-                    continue
-            remaining.add(hwnd)
-            reasons[hwnd] = f"仍可见或未确认，PID={current_pid}, 游戏列表匹配={path == client}"
+        remaining, now_hidden, reasons = _exit_status(user, selected, client, debug, hidden)
         if remaining and time.monotonic() < deadline:
             self.header.after(250, self.check_exit, worker, selected, client, debug, deadline, now_hidden)
             return
@@ -774,6 +748,54 @@ class GameControls:
         debug.record("退出结束", f"已关闭 {closed}/{len(selected)}；详情：{debug.folder}")
         self.state(False, f"已关闭 {closed}/{len(selected)} 个游戏窗口。" +
                    ("请查看运行日志中的退出原因，或手动确认剩余窗口。" if closed < len(selected) else ""))
+
+
+def _exit_status(user, selected, client, debug, hidden):
+    try:
+        visible_games = windows()
+    except OSError as exc:
+        if debug:
+            debug.record("退出验证", f"枚举失败，保留未确认窗口：{exc}")
+        visible_games = None
+    remaining = set()
+    now_hidden = set()
+    reasons = {}
+    for hwnd, (_, pid, _) in selected.items():
+        handle = wintypes.HWND(hwnd)
+        if not user.IsWindow(handle):
+            reasons[hwnd] = "句柄已销毁"
+            continue
+        current_pid = window_pid(hwnd)
+        path = visible_games.get(hwnd) if visible_games is not None else None
+        if (current_pid and current_pid != pid) or (path and path != client):
+            reasons[hwnd] = "原窗口身份已变化"
+            continue
+        # A shared mhtab process may keep hidden HWNDs alive. Require
+        # two consecutive samples, never just a missing title or path.
+        if visible_games is not None and not path and not user.IsWindowVisible(handle):
+            now_hidden.add(hwnd)
+            if hwnd in hidden:
+                reasons[hwnd] = "连续两次不可见且不在游戏窗口列表"
+                continue
+        remaining.add(hwnd)
+        reasons[hwnd] = f"仍可见或未确认，PID={current_pid}, 游戏列表匹配={path == client}"
+    return remaining, now_hidden, reasons
+
+
+def _wait_between_windows(user, hwnd, target, client, debug, log):
+    """Let Windows finish assigning focus before activating the next game."""
+    deadline = time.monotonic() + 5
+    hidden = set()
+    previous = None
+    while time.monotonic() < deadline:
+        remaining, hidden, reasons = _exit_status(user, {hwnd: target}, client, debug, hidden)
+        foreground = user.GetForegroundWindow() if not remaining else None
+        if foreground and foreground != hwnd and foreground == previous:
+            log("窗口切换", f"{reasons[hwnd]}，前台已稳定={foreground}")
+            return
+        previous = foreground
+        time.sleep(.25)
+    log("窗口切换", "等待前一窗口关闭及焦点稳定超时，下一窗口仍须重新校验")
 
 
 def _exit_strip(image, log=None):
@@ -906,7 +928,7 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
             return
         time.sleep(.4)
         if not user.IsWindow(handle):
-            return
+            return True
         # The exit menu can obscure the strip or change the hovered X.
         # Verify the menu first. Only count tabs after handling the prompt.
         if not ready():
@@ -922,7 +944,7 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
         result = confirm(hwnd, client, guarded, None, debug=debug)
         log("确认结果", f"confirm={result!r}, 剩余数以 Tab 栏复核为准")
         if count == 1:
-            return
+            return True
         # A successful close may change the title while confirm is still checking.
         # Never repeat a close request based on the dialog result alone.
         next_state = wait_for_one_less(tabs)
@@ -938,13 +960,16 @@ def close_clients(selected, client, debug=None):
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = user.WindowFromPoint.restype = wintypes.HWND
     user.GetAncestor.restype = wintypes.HWND
-    for hwnd, (path, pid, title) in selected.items():
+    for index, (hwnd, target) in enumerate(selected.items()):
+        path, pid, title = target
         def log(key, detail):
             if debug: debug.record(f"退出 {hwnd} {key}", detail)
         try:
             log("目标", f"PID={pid}, title={title!r}, path={path!r}")
             if path == client and pid:
-                _close_window(user, hwnd, client, pid, title, debug, log)
+                requested = _close_window(user, hwnd, client, pid, title, debug, log)
+                if requested and index + 1 < len(selected):
+                    _wait_between_windows(user, hwnd, target, client, debug, log)
         except _ExitInterrupted as exc:
             log("停止", str(exc))
         except Exception:

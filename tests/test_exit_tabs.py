@@ -118,7 +118,8 @@ class ExitTabTests(unittest.TestCase):
         self.confirm.assert_not_called()
         self.user.PostMessageW.assert_not_called()
 
-    def test_second_window_recovers_after_empty_foreground(self):
+    @patch.object(game, "windows", return_value={7: "game", 8: "game"})
+    def test_second_window_recovers_after_empty_foreground(self, windows):
         self.strip.return_value = row(1)
         def foreground():
             # First activation of the second window coincides with the
@@ -181,3 +182,23 @@ class ExitTabTests(unittest.TestCase):
         self.assertEqual(menu_click.call_args.args[5], point)
         self.assertTrue(menu_click.call_args.kwargs["exit_click"])
         self.user.PostMessageW.assert_called_once()
+
+    @patch.object(game, "windows", return_value={8: "game"})
+    def test_wait_for_hidden_window_and_stable_focus(self, windows):
+        self.strip.return_value = row(1)
+        self.user.IsWindowVisible.side_effect = [True, False, False, False, False]
+        transition = iter([None, 12845376, 12845376])
+
+        def foreground():
+            if self.user.SetForegroundWindow.call_count == 2:
+                self.assertEqual(windows.call_count, 5)
+                return 8
+            if windows.called:
+                return next(transition)
+            return 7
+
+        self.user.GetForegroundWindow.side_effect = foreground
+        with patch.object(game.time, "monotonic", side_effect=[i * .25 for i in range(24)]):
+            game.close_clients(dict.fromkeys((7, 8), ("game", 11, "A")), "game")
+        self.assertEqual([c.args[0].value for c in self.user.PostMessageW.call_args_list], [7, 8])
+        self.assertEqual(self.user.SetForegroundWindow.call_count, 2)
