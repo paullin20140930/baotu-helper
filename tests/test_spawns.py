@@ -40,3 +40,25 @@ class SpawnTests(unittest.TestCase):
         frame[:] = np.roll(frame, 7, axis=0)
         self.assertEqual(scan(2), [])
         self.assertEqual(engine.call_count, 2)
+
+    def test_floating_lifetimes(self):
+        from queue import Queue
+        from threading import Event
+        from unittest.mock import patch
+        from mhxy.spawn_ui import SpawnAlerts, DISHA
+        alerts = SpawnAlerts.__new__(SpawnAlerts)
+        alerts.root, alerts.history, alerts.latest = Mock(), [], {}
+        out = Queue()
+        for kind in (STAR, DISHA, KING):
+            out.put(("12:00", (kind, ("方寸山",))))
+        with patch.dict("sys.modules", winsound=Mock(SND_FILENAME=1, SND_ASYNC=2, SND_NODEFAULT=4)), patch("mhxy.spawn_ui.monotonic") as clock:
+            clock.return_value = 0
+            alerts.poll(Event(), out)
+            self.assertIn(KING, alerts.display())
+            clock.return_value = 60
+            self.assertNotIn(KING, alerts.display())
+            clock.return_value = 299
+            self.assertIn(STAR, alerts.display())
+            self.assertIn(DISHA, alerts.display())
+            clock.return_value = 300
+            self.assertEqual(alerts.display(), "")

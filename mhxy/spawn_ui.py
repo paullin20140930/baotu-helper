@@ -107,7 +107,7 @@ class SpawnAlerts:
             kind, maps = event
             line = kind + " · " + "、".join(maps)
             self.history = [stamp + "  " + line] + self.history[:19]
-            self.latest[kind] = (monotonic()+60, line)
+            self.latest[kind] = (monotonic() + (300 if kind in (STAR, DISHA) else 60), line)
             try:
                 import winsound
                 winsound.PlaySound(str(Path(__file__).with_name("alert.wav")),
