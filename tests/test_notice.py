@@ -2,7 +2,7 @@ import os
 from queue import Queue
 from threading import Event
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -86,6 +86,60 @@ class NoticeTests(unittest.TestCase):
         event = events.get_nowait()
         self.assertEqual(event[0], "image")
         self.assertEqual(event[4], ["大唐境外", "花果山"])
+
+
+class SceneTests(unittest.TestCase):
+    @patch("mhxy.yacha_desktop.monotonic")
+    def test_manual_refresh_and_expiry(self, clock):
+        from mhxy.yacha_desktop import SceneWindow
+        page = Yacha.__new__(Yacha)
+        page.scene, page.status = SceneWindow(), Mock()
+        clock.return_value = 10
+        self.assertEqual(page.scene.remaining(), 0)
+        page.start_scene()
+        self.assertEqual(page.scene.remaining(), 300)
+        clock.return_value = 309
+        self.assertEqual(page.scene.remaining(), 1)
+        page.scene.trigger()
+        clock.return_value = 609
+        self.assertEqual(page.scene.remaining(), 0)
+
+    def test_only_new_notice_wakes_detector(self):
+        from mhxy.yacha_desktop import SceneWindow, watch_chat
+        stop, events, scene = Mock(), Queue(), SceneWindow()
+        stop.is_set.side_effect = [False, False, True]
+        with patch.dict("sys.modules", mss=MagicMock()), patch("mhxy.yacha_desktop.create_engine"), \
+                patch("mhxy.yacha_desktop.region", return_value=(1, 1, 800, 600)), \
+                patch("mhxy.yacha_desktop.chat_area"), patch("mhxy.yacha_desktop.chat_frames"), \
+                patch("mhxy.yacha_desktop.Notices") as reader:
+            reader.return_value.update.side_effect = [[], ["花果山"]]
+            watch_chat(stop, events, (1, 2), scene)
+        self.assertTrue(scene.wake.is_set())
+        self.assertEqual(events.get_nowait(), ("notice", ["花果山"]))
+        self.assertTrue(events.empty())
+
+    def test_standby_does_not_capture_until_trigger(self):
+        from threading import Thread
+        from mhxy.yacha_desktop import SceneWindow
+        stop, events, scene = Event(), Queue(), SceneWindow()
+        mss = MagicMock()
+        screen = mss.mss.return_value.__enter__.return_value
+        screen.grab.return_value = np.zeros((20, 20, 4), np.uint8)
+        with patch.dict("sys.modules", mss=mss), patch("mhxy.yacha_desktop.create_engine"), \
+                patch("mhxy.yacha_desktop.Detector"), patch("mhxy.yacha_desktop.region", return_value=(0, 0, 20, 20)):
+            worker = Thread(target=observe, args=(stop, events, (1, 2), None, "梦魇夜叉"),
+                            kwargs=dict(scene=scene), daemon=True)
+            worker.start()
+            try:
+                self.assertEqual(events.get(timeout=2), ("standby",))
+                screen.grab.assert_not_called()
+                scene.trigger()
+                self.assertEqual(events.get(timeout=2)[0], "frame")
+            finally:
+                stop.set()
+                scene.wake.set()
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
 
 
 class ChatFrameTests(unittest.TestCase):

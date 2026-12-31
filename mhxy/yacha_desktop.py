@@ -2,6 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import os
+from math import ceil
 from pathlib import Path
 from queue import Empty, Queue
 import sys
@@ -44,7 +45,27 @@ def region(target):
     return origin.x, origin.y, rect.right, rect.bottom
 
 
-def watch_chat(stop, events, target):
+class SceneWindow:
+    """Wake the preloaded detector directly, without waiting for Tk."""
+    def __init__(self):
+        self.wake = Event()
+        self.until = 0
+
+    def trigger(self):
+        self.until = monotonic() + 300
+        self.wake.set()
+
+    def remaining(self):
+        return max(0, ceil(self.until - monotonic()))
+
+    def wait(self, stop, events):
+        self.wake.clear()
+        if not self.remaining() and not stop.is_set():
+            events.put(("standby",))
+            self.wake.wait()
+
+
+def watch_chat(stop, events, target, scene):
     try:
         import mss
         notices = Notices(create_engine())
@@ -56,13 +77,14 @@ def watch_chat(stop, events, target):
                     if region(target) == area:
                         maps = notices.update(rgb, monotonic())
                         if maps:
+                            scene.trigger()
                             events.put(("notice", maps))
                 stop.wait(.08)
     except Exception as exc:
         events.put(("chat_error", str(exc)))
 
 
-def observe(stop, events, target, path, mode, filters=(), chat=False):
+def observe(stop, events, target, path, mode, filters=(), chat=False, scene=None):
     try:
         detector = Tiandi(*filters) if mode == "天地" else Detector(create_engine())
         if path:
@@ -75,7 +97,11 @@ def observe(stop, events, target, path, mode, filters=(), chat=False):
         import mss
         with mss.mss() as screen:
             while not stop.is_set():
-                if not events.empty():
+                if scene and not scene.remaining():
+                    scene.wait(stop, events)
+                    if stop.is_set():
+                        return
+                elif not events.empty():
                     stop.wait(.01)
                     continue
                 area = region(target)
@@ -96,6 +122,7 @@ def observe(stop, events, target, path, mode, filters=(), chat=False):
 
 class Yacha:
     mode = "梦魇夜叉"
+    scene = manual = None
 
     def __init__(self, frame, mode="梦魇夜叉"):
         self.mode = mode
@@ -122,6 +149,9 @@ class Yacha:
             option = tk.Checkbutton(bar, text="系统公告提醒", variable=self.chat, bg=BG)
             option.pack(side="left")
             self.options.append(option)
+            self.manual = button(frame, "手动开启画面检测（5 分钟）", self.start_scene)
+            self.manual.pack(anchor="w", padx=22)
+            option.configure(command=self.sync_manual)
             self.recent = label(frame, "公告记录 · 暂无", 10, JADE)
             self.recent.pack(anchor="w", padx=22, pady=4)
         if mode == "天地":
@@ -146,6 +176,10 @@ class Yacha:
             self.frame.after_cancel(self.timer)
         if self.stop_event:
             self.stop_event.set()
+            if self.scene:
+                self.scene.wake.set()
+        self.scene = None
+        self.sync_manual()
         if self.overlay:
             self.overlay.destroy()
         self.timer = self.stop_event = self.overlay = self.target = None
@@ -190,6 +224,19 @@ class Yacha:
         if path:
             self.begin(path)
 
+    def sync_manual(self):
+        if self.manual:
+            self.manual.configure(state="normal" if self.chat.get() else "disabled")
+
+    def start_scene(self):
+        if self.scene:
+            self.scene.trigger()
+            self.status.configure(text="已开启画面检测 5 分钟，请切回游戏")
+        elif not self.stop_event:
+            self.toggle()
+            if self.scene:
+                self.scene.trigger()
+
     def begin(self, path):
         self.filters = ()
         if self.mode == "天地":
@@ -199,8 +246,10 @@ class Yacha:
                 return
             for option in self.options:
                 option.configure(state="disabled")
-        if self.chat.get():
+        if self.manual:
             self.options[0].configure(state="disabled")
+            self.scene = SceneWindow() if self.chat.get() and not path else None
+            self.manual.configure(state="normal" if self.scene else "disabled")
         self.stop_event = Event()
         self.events = Queue()
         self.alerts = Alerts()
@@ -224,9 +273,9 @@ class Yacha:
                 return
         self.status.configure(text="正在加载本地识别模型…")
         if self.chat.get() and not path:
-            Thread(target=watch_chat, args=(self.stop_event, self.events, self.target), daemon=True).start()
+            Thread(target=watch_chat, args=(self.stop_event, self.events, self.target, self.scene), daemon=True).start()
         Thread(target=observe, args=(self.stop_event, self.events, self.target, path,
-                                     self.mode, self.filters, self.chat.get()), daemon=True).start()
+                                     self.mode, self.filters, self.chat.get(), self.scene), daemon=True).start()
         self.poll()
 
     def record_notice(self, maps, live):
@@ -260,7 +309,11 @@ class Yacha:
                 else:
                     self.notify(event[2])
                 return
-            if event[0] == "notice":
+            if event[0] == "standby":
+                self.clear_marks()
+                self.status.configure(text="待机 · 仅监控夜叉公告")
+                self.preview.configure(text="新公告会自动开启 5 分钟画面检测，也可手动开启。")
+            elif event[0] == "notice":
                 self.area = region(self.target)
                 self.record_notice(event[1], True)
             elif event[0] == "chat_error":
@@ -272,7 +325,9 @@ class Yacha:
                 _, area, hits, elapsed, names = event
                 self.area = area
                 self.markers.update(hits, names, monotonic())
-                self.status.configure(text=f"监控中 · {self.describe_hits(hits, names)} · 截取及识别 {elapsed*1000:.0f} ms")
+                scene = self.scene
+                state = f"画面检测剩余 {scene.remaining()} 秒" if scene else "监控中"
+                self.status.configure(text=f"{state} · {self.describe_hits(hits, names)} · 截取及识别 {elapsed*1000:.0f} ms")
                 self.preview.configure(text="已在游戏中标记名牌" if hits else f"正在寻找{self.mode}…")
                 self.notify(hits)
         if self.area:
