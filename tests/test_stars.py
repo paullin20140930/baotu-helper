@@ -48,3 +48,15 @@ class StarTests(unittest.TestCase):
                 with self.subTest(file=file, offset=offset):
                     self.assertEqual(len(detector.detect(frame[offset:, offset:])), 1)
                     self.assertEqual(detector.names, [name])
+
+    def test_disha_notice(self):
+        from mhxy.ocr import create_engine
+        from mhxy.spawns import DISHA
+        chat = np.array(Image.open(ROOT / "disha.jpg"))
+        reader = Reader(create_engine())
+        when = datetime(2026, 1, 1, 13, 30)
+        kinds = {STAR, KING, DISHA}
+        reader.update(chat[:100], kinds, when, 0)
+        self.assertEqual(reader.update(chat, kinds, when, 1), [
+            (DISHA, ("方寸山", "狮驼岭", "花果山", "龙宫", "蓬莱仙岛",
+                     "长寿郊外", "小西天", "柳林坡", "碗子山", "波月洞"))])

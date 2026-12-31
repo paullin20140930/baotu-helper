@@ -7,7 +7,7 @@ from time import monotonic
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .spawns import KING, STAR, Reader, enabled_at
+from .spawns import DISHA, KING, STAR, Reader, enabled_at
 
 
 def watch(stop, out, kinds):
@@ -66,7 +66,7 @@ class SpawnAlerts:
         row = tk.Frame(parent, bg=parent.cget("bg"))
         row.pack(side="bottom", fill="x", pady=3)
         tk.Label(row, text="跨页公告提醒", bg=row.cget("bg")).pack(side="left")
-        for kind, title in [(STAR, "星宿 · 整点"), (KING, "妖王 · 全天")]:
+        for kind, title in [(STAR, "星宿 · 整点"), (DISHA, "地煞"), (KING, "妖王 · 全天")]:
             self.flags[kind] = tk.BooleanVar(root)
             tk.Checkbutton(row, text=title, bg=row.cget("bg"), variable=self.flags[kind],
                            command=self.change).pack(side="left", padx=5)
