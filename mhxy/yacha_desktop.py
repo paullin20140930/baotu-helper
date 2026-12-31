@@ -9,7 +9,7 @@ import sys
 from threading import Event, Thread
 from time import monotonic, strftime
 import tkinter as tk
-from tkinter import filedialog
+from .dialogs import filedialog
 
 import cv2
 import numpy as np

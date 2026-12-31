@@ -2,7 +2,8 @@
 import queue
 import threading
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
+from ..dialogs import messagebox
 
 from ..scan_key import GAME_ALT_KEYS, TypingGuard, is_scan_key
 from ..desktop import BG, INK, JADE, MUTED, button, label

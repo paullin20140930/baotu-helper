@@ -5,7 +5,8 @@ from queue import Empty, Queue
 from threading import Event, Thread
 from time import monotonic
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
+from .dialogs import messagebox
 
 from .spawns import DISHA, KING, STAR, Reader, enabled_at
 

@@ -9,7 +9,8 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import ttk
+from ..dialogs import filedialog, messagebox, center_dialog
 
 from PIL import ImageGrab, ImageTk
 
@@ -575,6 +576,7 @@ class Market:
             except (OSError, ValueError, RuntimeError, tk.TclError):
                 label = ttk.Label(win, text="无法加载预览，请双击原记录查看截图。")
             label.grid(row=0, column=2, rowspan=3, padx=12)
+        center_dialog(win, self.root)
         return win
 
     def show_rules(self):

@@ -3,7 +3,7 @@ import ctypes
 from pathlib import Path
 import subprocess
 import tkinter as tk
-from tkinter import messagebox
+from .dialogs import messagebox
 
 from .floating import Floating
 from .game import GameControls

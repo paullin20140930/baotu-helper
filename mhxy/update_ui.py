@@ -6,7 +6,8 @@ import sys
 import webbrowser
 from threading import Thread
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
+from .dialogs import messagebox, center_dialog
 
 from . import update
 
@@ -21,26 +22,6 @@ def open_guide(parent):
     except (OSError, webbrowser.Error):
         pass
     messagebox.showwarning("使用说明", f"无法打开默认浏览器，请手动访问\n{README_URL}", parent=parent)
-
-
-def center_dialog(dialog, parent):
-    """Place a new dialog over its owner, including on secondary monitors."""
-    parent.update_idletasks()
-    dialog.update_idletasks()
-    width = max(dialog.winfo_width(), dialog.winfo_reqwidth())
-    height = max(dialog.winfo_height(), dialog.winfo_reqheight())
-    x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-    y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
-    # Tk negative geometry offsets are relative to the screen's far edge.
-    # On Windows use SetWindowPos for absolute virtual-desktop coordinates.
-    if sys.platform == "win32":
-        import ctypes
-        user32 = ctypes.windll.user32
-        user32.GetAncestor.restype = ctypes.c_void_p
-        hwnd = user32.GetAncestor(ctypes.c_void_p(dialog.winfo_id()), 2)
-        if hwnd and user32.SetWindowPos(ctypes.c_void_p(hwnd), None, x, y, 0, 0, 0x0015):
-            return
-    dialog.geometry(f"+{x}+{y}")
 
 
 class Updates:

@@ -4,7 +4,8 @@ import sqlite3
 from threading import Thread
 from queue import Queue
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import simpledialog, ttk
+from .dialogs import filedialog, messagebox, center_dialog
 
 from PIL import Image
 
@@ -303,6 +304,7 @@ class GearPage:
         action(controls, "确认保存", save)
         action(controls, "取消此件", win.destroy)
         win.bind("<Escape>", lambda _: win.destroy())
+        center_dialog(win, self.root)
         win.grab_set()
         win.wait_window()
 

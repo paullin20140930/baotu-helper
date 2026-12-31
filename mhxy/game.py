@@ -15,7 +15,8 @@ from pathlib import PureWindowsPath
 
 from .ocr import create_engine
 from .game_exit import bounds, click_button, confirm, ExitDebug
-from tkinter import filedialog, messagebox, ttk
+from tkinter import ttk
+from .dialogs import filedialog, messagebox, center_dialog
 import tkinter as tk
 
 from .window_path import executable
@@ -725,6 +726,7 @@ class GameControls:
         ttk.Button(bar, text="全不选", command=lambda: [v.set(False) for v in choices.values()]).pack(side="left")
         ttk.Button(bar, text="取消", command=dialog.destroy).pack(side="right")
         ttk.Button(bar, text="退出所选", command=accept).pack(side="right")
+        center_dialog(dialog, self.header)
         dialog.grab_set()
         dialog.wait_window()
         return result
