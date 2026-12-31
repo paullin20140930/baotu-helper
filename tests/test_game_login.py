@@ -17,7 +17,7 @@ class LoginTests(unittest.TestCase):
         engine = Mock(return_value=([], None))
         self.assertEqual(game_login.login_step(image, True, engine), ("登录", (359, 221)))
         engine.return_value = ([(None, "下载中", .99)], None)
-        self.assertEqual(game_login.login_step(image, True, engine), ("等待启动器", None))
+        self.assertEqual(game_login.login_step(image, True, engine), ("下载或更新中，等待登录按钮", None))
 
     @patch.object(game_login.cv2, "QRCodeDetector")
     def test_only_login_qr_counts(self, detector):
@@ -86,3 +86,40 @@ class LoginTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in advance.call_args_list],
                          list(launchers) + list(clients)*2)
         tile.assert_called_once_with(clients)
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_configured_owned_launcher_is_not_a_close_target(self, dll):
+        user = dll.user32
+        user.GetWindow.return_value = 18
+        def size(hwnd, rect):
+            rect._obj.right, rect._obj.bottom = 1000, 690
+            return 1
+        user.GetWindowRect.side_effect = size
+        path = game.launcher_target(r"C:\Game\Launch.EXE")
+        with patch.object(game, "caption", return_value="登录器"), patch.object(
+                game, "executable", return_value=path):
+            self.assertEqual(game.identity(42, True, path), path)
+            self.assertIsNone(game.identity(42, True, "other.exe"))
+            self.assertIsNone(game.identity(42))
+
+    @patch.object(game, "create_engine")
+    @patch.object(game, "advance_login")
+    def test_retry_stuck_launcher_once(self, advance, engine):
+        stop = Mock()
+        stop.is_set.return_value = False
+        advance.side_effect = ["登录", "登录", "扫码就绪"]
+        snapshots = [{1:"launch"}]*4 + [{1:"launch", 2:"game"}]
+        with patch.object(game, "windows", side_effect=snapshots), patch.object(
+                game.time, "monotonic", side_effect=[0, 0, 0, 1, 1, 9, 9, 9, 19, 20]):
+            game.wait_login(set(), 1, stop, game.Queue())
+        self.assertEqual([call.args[0] for call in advance.call_args_list], [1, 1, 2])
+
+    @patch.object(game, "create_engine")
+    @patch.object(game, "advance_login", side_effect=["登录", "扫码就绪"])
+    def test_no_retry_after_client_appears(self, advance, engine):
+        stop = Mock()
+        stop.is_set.return_value = False
+        with patch.object(game, "windows", side_effect=[{1:"launch"}, {1:"launch", 2:"game"}]), \
+                patch.object(game.time, "monotonic", side_effect=[0, 0, 0, 15]):
+            game.wait_login(set(), 1, stop, game.Queue())
+        self.assertEqual([call.args[0] for call in advance.call_args_list], [1, 2])

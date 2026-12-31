@@ -13,12 +13,18 @@ _LOGIN = cv2.GaussianBlur(_LOGIN.astype(np.float32), (3, 3), .8)
 
 
 def launcher_button(image, engine):
+    return launcher_step(image, engine)[1]
+
+
+def launcher_step(image, engine):
     w, h = image.size
     x, y = int(.62*w), int(.70*h)
     corner = image.crop((x, y, w, h))
     rows = engine(corner.resize((corner.width*3, corner.height*3)))[0] or []
-    if any(any(t in row[1] for t in ("下载", "更新", "修复", "%", "％")) for row in rows):
-        return None
+    for _, text, _ in rows:
+        text = "".join(text.split())
+        if any(t in text for t in ("下载", "更新中", "正在更新", "修复", "%", "％")):
+            return "下载或更新中，等待登录按钮", None
     hsv = cv2.cvtColor(np.asarray(corner), cv2.COLOR_RGB2HSV)
     green = cv2.inRange(hsv, (30, 80, 35), (85, 255, 255))
     # Some versions use horizontal lettering instead of the angled glyphs.
@@ -28,7 +34,7 @@ def launcher_button(image, engine):
             radius = max(3, round(h * .05))
             patch = green[max(0, cy-radius):cy+radius, max(0, cx-radius):cx+radius]
             if patch.size and patch.mean() > 65:
-                return x + int(cx), y + int(cy)
+                return "登录", (x + int(cx), y + int(cy))
     gray = np.asarray(corner.convert("L"))
     best, point = .60, None
     for ratio in np.arange(.075, .19, .005):
@@ -42,13 +48,12 @@ def launcher_button(image, engine):
             if patch.mean() > 75:
                 best = score
                 point = x + round((a+16)/scale), y + round((b+16)/scale)
-    return point
+    return ("登录", point) if point else ("等待启动器", None)
 
 
 def login_step(image, launcher, engine):
     if launcher:
-        point = launcher_button(image, engine)
-        return ("登录", point) if point else ("等待启动器", None)
+        return launcher_step(image, engine)
     # Only accept the exact button label in the lower right of the login client.
     x, y = int(image.width * .76), int(image.height * .80)
     corner = image.crop((x, y, image.width, image.height))

@@ -20,7 +20,9 @@ class LoginPhotos(unittest.TestCase):
 
     def test_launch(self):
         for name, step, center in [("launcher", "登录", (269, 352)),
-                                   ("downloading", "等待启动器", None),
+                                   ("launcher_ready", "登录", (365, 410)),
+                                   ("launcher_native", "登录", (409, 581)),
+                                   ("downloading", "下载或更新中，等待登录按钮", None),
                                    ("next", "下一步", (703, 601))]:
             with self.subTest(name=name):
                 with Image.open(GAME_LOGIN / (name + ".png")) as image:
@@ -47,3 +49,29 @@ class LoginPhotos(unittest.TestCase):
         point = exit_point(rows, Image.fromarray(frame))
         self.assertIsNotNone(point)
         self.assertLess(np.linalg.norm(np.subtract(point, (327, 619))), 7)
+
+    def test_same_launcher_finishes_downloading(self):
+        from unittest.mock import Mock, patch
+        from mhxy import game
+
+        path = "mylauncher_x64r.exe"
+        stop, messages = game.Event(), game.Queue()
+        frames = [Image.fromarray(load_rgb(GAME_LOGIN / (name + ".png")))
+                  for name in ("downloading", "waiting_update", "launcher_native")]
+        with patch.object(game.ctypes, "windll", create=True) as dll, \
+                patch.object(game, "create_engine", return_value=self.engine), \
+                patch.object(game, "windows", return_value={1: path}), \
+                patch.object(game, "identity", return_value=path), \
+                patch.object(game, "caption", return_value="启动器"), \
+                patch.object(game, "bounds", return_value=(0, 0, 550, 645)), \
+                patch("PIL.ImageGrab.grab", side_effect=frames), \
+                patch.object(game, "click_button", return_value=True) as click, \
+                patch.object(stop, "wait", side_effect=[False, False, False]), \
+                patch.object(game.time, "monotonic", side_effect=[0, 0, 5, 12, 12, 181]):
+            dll.user32.GetForegroundWindow.return_value = 1
+            game.wait_login(set(), 1, stop, messages)
+        for _ in range(2):
+            self.assertIn("下载或更新中", messages.get_nowait())
+        self.assertIn("已点击「登录」", messages.get_nowait())
+        click.assert_called_once()
+        self.assertLess(np.linalg.norm(np.subtract(click.call_args.args[-1], (409, 581))), 8)
