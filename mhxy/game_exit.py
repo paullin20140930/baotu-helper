@@ -3,6 +3,9 @@ import ctypes
 from ctypes import wintypes
 import time
 import logging
+from datetime import datetime
+from pathlib import Path
+import traceback
 
 
 import base64
@@ -18,6 +21,46 @@ _EXIT_TEMPLATES['neighbor_new'] = 'iVBORw0KGgoAAAANSUhEUgAAAE0AAAAXCAIAAADBflV2A
 
 _EXIT_TEMPLATES['heading_new'] = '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'
 
+class ExitDebug:
+    """Local-only exit diagnostics; never let a diagnostic error authorize a click."""
+    def __init__(self, base):
+        self.folder = Path(base) / "exit_debug" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        self.path = self.folder / "exit.log"
+        self.shared = Path(base) / "launch.log"
+        self.sequence = 0
+        self.record("退出开始", "debug=" + str(self.folder))
+
+    def record(self, key, detail):
+        line = f"{datetime.now().strftime('%H:%M:%S.%f')[:-3]}  {key}  {detail}\n"
+        for path in (self.path, self.shared):
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                encoding = "utf-8" if path.exists() and path.stat().st_size else "utf-8-sig"
+                with path.open("a", encoding=encoding) as out:
+                    out.write(line)
+            except Exception:
+                logging.exception("无法写入退出日志")
+    
+    def snapshot(self, hwnd, label, image, point=None):
+        try:
+            from PIL import ImageDraw
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self.sequence += 1
+            stem = f"{self.sequence:03d}_{hwnd}_{label}"
+            image.save(self.folder / (stem + ".png"))
+            if point is not None:
+                marked = image.convert("RGB")
+                d = ImageDraw.Draw(marked)
+                x, y = point
+                d.rectangle((x-38, y-12, x+38, y+12), outline="lime", width=2)
+                d.line((x-9,y,x+9,y), fill="lime", width=2)
+                d.line((x,y-9,x,y+9), fill="lime", width=2)
+                marked.save(self.folder / (stem + "_marked.png"))
+            self.record("退出截图", stem + ".png" + (" + marked" if point is not None else ""))
+        except Exception:
+            self.record("退出截图失败", traceback.format_exc().strip())
+
+
 @lru_cache(maxsize=64)
 def _exit_template(name, scale):
     raw = np.frombuffer(base64.b64decode(_EXIT_TEMPLATES[name]), np.uint8)
@@ -25,7 +68,7 @@ def _exit_template(name, scale):
     return cv2.resize(image, (max(1, round(image.shape[1]*scale)),
                               max(1, round(image.shape[0]*scale))))
 
-def exit_template_point(image):
+def exit_template_point(image, audit=None):
     pixels = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
     h, w = pixels.shape[:2]
     def match(name, scale, region):
@@ -42,17 +85,24 @@ def exit_template_point(image):
         if not .6 <= scale <= 2: continue
         for suffix in ("_new", ""):
             score,(x,y)=match("button"+suffix,scale,(0,int(h*.35),int(w*.65),h))
-            if score < .85: continue
+            if score < .85:
+                if audit:
+                    audit(f"scale={scale:.2f}, variant={suffix or 'old'}, button={score:.3f}, point={(x,y)}, 标题/相邻未检查：按钮低于0.85")
+                continue
             hx,hy=round(x+170*scale),round(y-425*scale)
             nx,ny=round(x+86*scale),y
             dx,dy=round(100*scale),round(25*scale)
             hs,_=match("heading"+suffix,scale,(hx-dx,hy-dy,hx+dx,hy+dy))
             ns,_=match("neighbor"+suffix,scale,(nx-round(45*scale),ny-dy,nx+round(45*scale),ny+dy))
+            if audit:
+                audit(f"scale={scale:.2f}, variant={suffix or 'old'}, button={score:.3f}, heading={hs:.3f}, neighbor={ns:.3f}, point={(x,y)}, accepted={hs >= .80 and ns >= .80}")
             if hs >= .80 and ns >= .80:
                 hits.append((min(score,hs,ns),(x,y),suffix))
     if not hits:
+        if audit: audit("无通过全部阈值的模板")
         return None
     score, point, suffix = max(hits)
+    if audit: audit(f"最终选择 score={score:.3f}, point={point}, variant={suffix or 'old'}")
     logging.info("退出模板 score=%.3f, point=%s, variant=%s", score, point, suffix or "old")
     return point
 
@@ -99,41 +149,54 @@ def bounds(user, handle):
         return rect.left, rect.top, rect.right, rect.bottom
 
 
-def click_button(user, hwnd, client, identity, box, point, diagnostic=None):
+def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
     def fail(reason):
+        if audit: audit("拒绝点击：" + reason)
         if diagnostic:
             diagnostic(f"{reason}；坐标 ({x}, {y})")
         return False
     def check():
-        if identity(hwnd) != client:
+        actual_identity = identity(hwnd)
+        if audit: audit(f"身份校验 expected={client!r}, actual={actual_identity!r}, target={hwnd}")
+        if actual_identity != client:
             return "窗口身份变化"
-        if bounds(user, wintypes.HWND(hwnd)) != box:
+        actual_box = bounds(user, wintypes.HWND(hwnd))
+        if audit: audit(f"位置校验 expected={box}, actual={actual_box}")
+        if actual_box != box:
             return "窗口位置变化"
         foreground = user.GetForegroundWindow()
+        if audit: audit(f"焦点校验 foreground={foreground}, target={hwnd}")
         if foreground != hwnd:
             return f"前台窗口不匹配：{foreground}，目标 {hwnd}"
         child = user.WindowFromPoint(wintypes.POINT(x, y))
         root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
+        if audit: audit(f"命中校验 child={child}, root={root}, target={hwnd}, screen={(x,y)}")
         if root != hwnd:
             return f"点击位置窗口不匹配：child={child}, root={root}, target={hwnd}"
         return None
     reason = check()
     if reason:
         return fail(reason)
+    if audit: audit(f"移动鼠标 local={point}, screen={(x,y)}")
     if not user.SetCursorPos(x, y):
         return fail("SetCursorPos 失败")
     time.sleep(.09)
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
         return fail("GetCursorPos 失败")
+    if audit: audit(f"鼠标实际坐标={(actual.x,actual.y)}")
     if abs(actual.x-x) > 2 or abs(actual.y-y) > 2:
         return fail(f"鼠标坐标不匹配：({actual.x}, {actual.y})")
     actual_child = user.WindowFromPoint(wintypes.POINT(actual.x, actual.y))
-    if not actual_child or user.GetAncestor(wintypes.HWND(actual_child), 2) != hwnd:
+    actual_root = user.GetAncestor(wintypes.HWND(actual_child), 2) if actual_child else None
+    if audit: audit(f"鼠标实际命中 child={actual_child}, root={actual_root}, target={hwnd}")
+    if not actual_child or actual_root != hwnd:
         return fail("实际鼠标位置不属于目标窗口")
-    if user.GetAsyncKeyState(1) & 0x8000:
+    pressed = bool(user.GetAsyncKeyState(1) & 0x8000)
+    if audit: audit(f"鼠标左键已按下={pressed}")
+    if pressed:
         return fail("鼠标左键已按下")
     reason = check()
     if reason:
@@ -143,12 +206,17 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None):
         time.sleep(.055)
     finally:
         user.mouse_event(0x0004, 0, 0, 0, 0)
+    if audit: audit("已发送鼠标左键 DOWN/UP（不代表游戏已退出）")
     return True
 
 
-def confirm(hwnd, client, identity, engine):
+def confirm(hwnd, client, identity, engine, debug=None):
     from PIL import ImageGrab, ImageChops
-    import numpy as np
+
+    def report(key, detail):
+        if debug: debug.record(f"退出 {hwnd} {key}", detail)
+    def capture(label, image, point=None):
+        if debug: debug.snapshot(hwnd, label, image, point)
 
     user = ctypes.windll.user32
     handle = wintypes.HWND(hwnd)
@@ -156,43 +224,73 @@ def confirm(hwnd, client, identity, engine):
     user.GetAncestor.restype = wintypes.HWND
     if user.IsIconic(handle):
         user.ShowWindowAsync(handle, 9)
-    user.SetForegroundWindow(handle)
-    for _ in range(2):
+    result = user.SetForegroundWindow(handle)
+    report("前置", f"返回={result}, foreground={user.GetForegroundWindow()}")
+    for attempt in range(1, 3):
         time.sleep(.55)
-        if identity(hwnd) != client or user.GetForegroundWindow() != hwnd:
-            return
+        current_identity = identity(hwnd)
+        foreground = user.GetForegroundWindow()
+        report("识别", f"attempt={attempt}/2, identity={current_identity!r}, foreground={foreground}")
+        if current_identity != client or foreground != hwnd:
+            report("停止", "身份变化或前台不匹配")
+            return False
         box = bounds(user, handle)
         if not box:
-            return
+            report("停止", "无法获取窗口坐标")
+            return False
         image = ImageGrab.grab(bbox=box, all_screens=True)
-        point = exit_template_point(image)
+        report("截图", f"box={box}, size={image.size}")
+        point = exit_template_point(image, (lambda d: report("模板", d)) if debug else None)
+        capture(f"attempt{attempt}_before", image, point)
         if point is None:
-            logging.warning("退出按钮模板未确认 HWND=%s；不使用推算坐标点击", hwnd)
+            report("拒绝点击", "模板未通过，不使用推算坐标")
             continue
-        if not point:
-            continue
+        if identity(hwnd) != client or user.GetForegroundWindow() != hwnd or bounds(user, handle) != box:
+            report("停止", "像素复核前窗口身份、焦点或位置变化")
+            return False
         x, y = point
         patch = (x-15, y-5, x+15, y+5)
         current = ImageGrab.grab(bbox=tuple(v + box[i % 2] for i, v in enumerate(patch)),
                                  all_screens=True)
-        if ImageChops.difference(image.crop(patch).convert("RGB"), current.convert("RGB")).getbbox():
+        original = image.crop(patch).convert("RGB")
+        diff = ImageChops.difference(original, current.convert("RGB")).getbbox()
+        if diff:
+            report("拒绝点击", f"按钮像素校验失败 diff_bbox={diff}, patch={patch}")
+            capture(f"attempt{attempt}_patch_before", original)
+            capture(f"attempt{attempt}_patch_current", current)
             continue
-        logging.info("退出点击 HWND=%s, local=%s, screen=%s", hwnd, point,
-                     (box[0]+x, box[1]+y))
-        clicked = click_button(user, hwnd, client, identity, box, point,
-                               diagnostic=logging.warning)
+        report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
+        click_events = []
+        try:
+            clicked = click_button(user, hwnd, client, identity, box, point,
+                                   diagnostic=logging.warning,
+                                   audit=click_events.append if debug else None)
+        finally:
+            # Buffer while checking/clicking so filesystem I/O cannot delay those checks.
+            for event in click_events:
+                report("点击校验", event)
         if not clicked:
+            report("停止", "click_button 返回 False")
             return False
-        for _ in range(5):
+        for sample in range(1, 6):
             time.sleep(.25)
-            if not user.IsWindow(handle) or identity(hwnd) != client:
-                logging.info("退出后原窗口已消失或身份变化 HWND=%s", hwnd)
+            exists = bool(user.IsWindow(handle))
+            current_identity = identity(hwnd) if exists else None
+            report("退出验证", f"sample={sample}/5, exists={exists}, identity={current_identity!r}")
+            if not exists or current_identity != client:
+                report("结果", "原窗口消失或身份变化；不再点击")
                 return True
-            if user.GetForegroundWindow() != hwnd or bounds(user, handle) != box:
+            foreground, current_box = user.GetForegroundWindow(), bounds(user, handle)
+            if foreground != hwnd or current_box != box:
+                report("停止", f"退出验证期间焦点或位置变化 foreground={foreground}, box={current_box}")
                 break
             after = ImageGrab.grab(bbox=box, all_screens=True)
-            if exit_template_point(after) is None:
-                logging.info("退出弹窗模板已消失 HWND=%s", hwnd)
+            after_point = exit_template_point(after, (lambda d: report("退出后模板", d)) if debug else None)
+            capture(f"after_{sample}", after, after_point)
+            if after_point is None:
+                report("结果", "退出弹窗模板已消失（窗口是否关闭由上层验证）")
                 return True
-        logging.warning("退出结果未确认 HWND=%s；不重复点击", hwnd)
+        report("结果", "退出未确认；不重复点击")
         return False
+    report("结果", "两次识别均未完成点击")
+    return False

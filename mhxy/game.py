@@ -14,7 +14,7 @@ import logging
 from pathlib import PureWindowsPath
 
 from .ocr import create_engine
-from .game_exit import bounds, click_button, confirm
+from .game_exit import bounds, click_button, confirm, ExitDebug
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
@@ -413,7 +413,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
             for _, candidates in groups.values():
                 visible.update(candidates)
             ready = {h: p for h, p in ready.items() if visible.get(h) == p}
-            reason = "等待游戏打开" if new else "未发现可操作的新窗口，请查看启动日志"
+            reason = "等待游戏打开" if new else "未发现可操作的新窗口，请查看运行日志"
             client_count = sum(1 for h in new if groups.get(h, (("window", h), []))[0][0] == "window" and PureWindowsPath(new[h]).stem.lower() == "mhtab")
             for representative, path in new.items():
                 if stop.is_set():
@@ -658,13 +658,13 @@ class GameControls:
 
     def show_launch_log(self):
         path = SETTINGS.with_name("launch.log")
-        if not path.is_file() or (self.log and not self.log.path):
-            messagebox.showinfo("启动日志", "暂无日志，请先使用一键启动。", parent=self.header)
+        if not path.is_file():
+            messagebox.showinfo("运行日志", "暂无日志，请先使用一键启动或一键退出。", parent=self.header)
             return
         try:
             os.startfile(str(path))
         except (AttributeError, OSError):
-            messagebox.showinfo("启动日志", f"请打开 {path}", parent=self.header)
+            messagebox.showinfo("运行日志", f"请打开 {path}", parent=self.header)
 
     def quit_games(self):
         if self.busy or sys.platform != "win32":
@@ -692,9 +692,11 @@ class GameControls:
         if not self.data.get("client") and not self.save(dict(self.data, client=client)):
             return
         self.state(True, f"正在退出 {len(selected)} 个窗口，请暂时不要切换窗口。")
-        worker = Thread(target=close_clients, args=(selected, client), daemon=True)
+        debug = ExitDebug(SETTINGS.parent)
+        debug.record("退出选择", f"共 {len(selected)} 个窗口")
+        worker = Thread(target=close_clients, args=(selected, client, debug), daemon=True)
         worker.start()
-        self.header.after(250, self.check_exit, worker, selected, client)
+        self.header.after(250, self.check_exit, worker, selected, client, debug)
 
     def select_exit_windows(self, candidates):
         dialog = tk.Toplevel(self.header)
@@ -727,52 +729,80 @@ class GameControls:
         dialog.wait_window()
         return result
 
-    def check_exit(self, worker, selected, client):
+    def check_exit(self, worker, selected, client, debug):
         if worker.is_alive():
-            self.header.after(250, self.check_exit, worker, selected, client)
+            self.header.after(250, self.check_exit, worker, selected, client, debug)
             return
-        closed = sum(not ctypes.windll.user32.IsWindow(wintypes.HWND(hwnd)) for hwnd in selected)
+        user = ctypes.windll.user32
+        closed = 0
+        for hwnd in selected:
+            exists = bool(user.IsWindow(wintypes.HWND(hwnd)))
+            closed += not exists
+            debug.record("退出最终验证", f"HWND={hwnd}, exists={exists}")
+        debug.record("退出结束", f"已关闭 {closed}/{len(selected)}；详情：{debug.folder}")
         self.state(False, f"已关闭 {closed}/{len(selected)} 个游戏窗口。" +
-                   ("请手动确认剩余窗口，并检查运行权限。" if closed < len(selected) else ""))
+                   ("请查看运行日志中的退出原因，或手动确认剩余窗口。" if closed < len(selected) else ""))
 
 
-def close_clients(selected, client):
+def close_clients(selected, client, debug=None):
     engine = None
     user = ctypes.windll.user32
     from PIL import ImageGrab
+    import traceback
     user.GetForegroundWindow.restype = wintypes.HWND
     for hwnd, (path, pid, title) in selected.items():
+        def log(key, detail):
+            if debug: debug.record(f"退出 {hwnd} {key}", detail)
         try:
+            log("目标", f"PID={pid}, title={title!r}, path={path!r}")
             def guarded(target):
                 if target == hwnd and window_pid(target) == pid and caption(target) == title:
                     return identity(target)
-            if guarded(hwnd) != client or path != client:
+            initial = guarded(hwnd)
+            if initial != client or path != client:
+                log("跳过", f"身份不匹配 actual={initial!r}, expected={client!r}, PID={window_pid(hwnd)}, title={caption(hwnd)!r}")
                 continue
             handle = wintypes.HWND(hwnd)
             if user.IsIconic(handle):
+                log("窗口", "恢复最小化窗口")
                 user.ShowWindowAsync(handle, 9)
-            user.BringWindowToTop(handle)
-            user.SetForegroundWindow(handle)
+            top = user.BringWindowToTop(handle)
+            front = user.SetForegroundWindow(handle)
             time.sleep(.35)
             box = bounds(user, handle)
-            if not box or guarded(hwnd) != client or user.GetForegroundWindow() != hwnd:
+            actual = guarded(hwnd)
+            foreground = user.GetForegroundWindow()
+            log("前置", f"BringWindowToTop={top}, SetForegroundWindow={front}, foreground={foreground}, box={box}, identity={actual!r}")
+            if not box or actual != client or foreground != hwnd:
+                log("跳过", "窗口位置/身份/前台校验未通过")
                 continue
-            _, tabs = tab_controls(ImageGrab.grab(bbox=box, all_screens=True))
+            image = ImageGrab.grab(bbox=box, all_screens=True)
+            plus, tabs = tab_controls(image)
+            log("Tab 校验", f"plus={plus}, tabs={tabs}, count={len(tabs)}")
+            if debug: debug.snapshot(hwnd, "before_WM_CLOSE", image)
             if len(tabs) != 1:
-                logging.warning("Skip exit: cannot confirm single tab HWND=%s tabs=%s", hwnd, len(tabs))
+                log("跳过", "无法确认只有一个 Tab")
                 continue
             if guarded(hwnd) != client or user.GetForegroundWindow() != hwnd:
+                log("跳过", "发送关闭请求前身份或前台已变化")
                 continue
-            if not user.PostMessageW(handle, 0x0010, 0, 0):
+            sent = user.PostMessageW(handle, 0x0010, 0, 0)
+            log("关闭请求", f"WM_CLOSE 返回={sent}")
+            if not sent:
+                log("停止", "关闭请求发送失败")
                 continue
             time.sleep(.4)
             if guarded(hwnd) != client:
+                log("停止", "关闭请求后窗口不再符合原身份")
                 continue
             if engine is None:
+                log("初始化", "开始创建 OCR engine")
                 engine = create_engine()
-            confirm(hwnd, client, guarded, engine)
-            # Never repeat WM_CLOSE on a surviving HWND: it may now show another role.
+                log("初始化", "OCR engine 创建完成")
+            result = confirm(hwnd, client, guarded, engine, debug=debug)
+            log("确认结果", f"confirm={result!r}, IsWindow={bool(user.IsWindow(handle))}；不重复 WM_CLOSE")
         except Exception:
+            log("异常", traceback.format_exc().strip())
             logging.exception("无法自动确认游戏退出")
     time.sleep(1)
 
