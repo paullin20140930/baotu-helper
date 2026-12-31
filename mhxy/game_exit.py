@@ -377,13 +377,11 @@ def confirm(hwnd, client, identity, engine, debug=None):
         original = image.crop(patch).convert("RGB")
         diff = ImageChops.difference(original, current.convert("RGB")).getbbox()
         if diff:
-            report("拒绝点击", f"按钮像素校验失败 diff_bbox={diff}, patch={patch}")
+            report("像素警告", f"按钮像素变化，继续其他校验 diff_bbox={diff}, patch={patch}")
             capture(f"attempt{attempt}_patch_before", original)
             capture(f"attempt{attempt}_patch_current", current)
-            if clicks:
-                return False
-            continue
-        report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
+        else:
+            report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
         if clicks:
             cursor = wintypes.POINT()
             if not user.GetCursorPos(ctypes.byref(cursor)):

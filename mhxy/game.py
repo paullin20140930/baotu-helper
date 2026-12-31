@@ -30,12 +30,12 @@ def settings():
         data = json.loads(SETTINGS.read_text(encoding="utf-8"))
         if isinstance(data, dict) and "launcher" not in data:
             data.setdefault("count", 5)
-            if (type(data["count"]) is int and 1 <= data["count"] <= 5
+            if (type(data["count"]) is int and 1 <= data["count"] <= 6
                     and isinstance(data.get("client", ""), str)):
                 return data
         if (isinstance(data, dict) and isinstance(data.get("launcher"), str)
                 and data["launcher"].lower().endswith((".exe", ".lnk"))
-                and type(data.get("count")) is int and 1 <= data["count"] <= 5
+                and type(data.get("count")) is int and 1 <= data["count"] <= 6
                 and isinstance(data.get("client", ""), str)):
             return data
     except (OSError, ValueError):
@@ -529,7 +529,7 @@ class GameControls:
         for control in self.buttons:
             control.pack(side="right", padx=4)
         self.count = ttk.Combobox(header, width=5, state="readonly",
-                                  values=[f"{n} 开" for n in range(1, 6)])
+                                  values=[f"{n} 开" for n in range(1, 7)])
         self.count.current(self.data.get("count", 5) - 1)
         self.count.pack(side="right", padx=4)
         self.count.bind("<<ComboboxSelected>>", self.change_count)
@@ -803,7 +803,7 @@ def _exit_strip(image, log=None):
     plus, tabs = tab_controls(image)
     if log:
         log("Tab 原始识别", f"plus={plus}, tabs={tabs}, count={len(tabs)}")
-    if not plus or not 1 <= len(tabs) <= 5:
+    if not plus or not 1 <= len(tabs) <= 6:
         return None
     # Captures start at the HWND's left edge. A missing leading close
     # icon must not turn a multi-tab window into a single WM_CLOSE target.
@@ -906,7 +906,7 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
 
     row = strip(initial=True)
     if not row:
-        log("跳过", "无法确认完整的 Tab 栏（支持 1 至 5 个）")
+        log("跳过", "无法确认完整的 Tab 栏（支持 1 至 6 个）")
         return
     while row:
         plus, tabs = row
@@ -979,7 +979,7 @@ def close_clients(selected, client, debug=None):
 
 def layout(area, count):
     left, top, right, bottom = area
-    cols = 3 if count == 5 else min(2, count)
+    cols = 3 if count in (5, 6) else min(2, count)
     rows = (count + cols - 1) // cols
     width, height = (right - left) // cols, (bottom - top) // rows
     for i in range(count):
@@ -1176,13 +1176,40 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
                 click(h, p, box, plus, f"新建 Tab {number}/{total}"); stop.wait(.25)
             wait_for(lambda: len(strip()[2])==total)
             messages.put(f'已创建 {total}/{total} 个 Tab')
+        def select_tab(index):
+            # Use the same close-icon geometry as the existing tab drag code.
+            for attempt in range(3):
+                box, plus, closes = strip()
+                if not plus or len(closes) != total:
+                    raise RuntimeError('切换前 Tab 数量不符')
+                x, y = closes[index]
+                left = closes[index-1][0]+10 if index else max(0, x-(closes[1][0]-x)) if total>1 else 0
+                point = ((left+x)//2, y)
+                if x-point[0]<12:
+                    raise RuntimeError('Tab 标签安全区域不足')
+                if log: log.record('Tab 切换', f'目标={index+1}/{total}, point={point}, attempt={attempt+1}')
+                try:
+                    click(h,p,box,point,f'Tab 切换 {index+1}/{total}')
+                except _TabClickRejected:
+                    stop.wait(.2); continue
+                until = time.monotonic()+2
+                while time.monotonic()<until:
+                    check()
+                    fresh_box,img=capture(h,p)
+                    match=template_step(img,False)
+                    if match and match[0]=='下一步':
+                        if log: log.record('Tab 页面确认', f'目标={index+1}/{total}, 下一步可见（非独立激活证明）')
+                        return
+                    stop.wait(.2)
+            raise RuntimeError(f'Tab {index+1} 切换后未识别下一步')
         for i in range(total):
             refresh()
+            if total>1: select_tab(i)
             def next_page():
                 refresh()
                 box,img=capture(h,p)
                 match=template_step(img,False)
-                if match:
+                if match and match[0]=='下一步':
                     return h, p, box, match[1]
             for attempt in range(3):
                 _stable_tab_next(next_page, click, stop, check, f"下一步 {i+1}/{total}", log)
@@ -1203,14 +1230,6 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
                 raise RuntimeError(f'Tab {i+1} 下一步未确认')
             messages.put(f'下一步 {i+1}/{total}')
             if log: log.record('Tab 下一步',f'{i+1}/{total}, HWND={h}')
-            if i+1<total:
-                refresh(); capture(h,p)
-                if user.GetAsyncKeyState(0x11)&0x8000: raise RuntimeError('Ctrl 已被按下')
-                user.keybd_event(0x11,0,0,0)
-                try:
-                    user.keybd_event(0x09,0,0,0); user.keybd_event(0x09,0,2,0)
-                finally: user.keybd_event(0x11,0,2,0)
-                stop.wait(.35)
         # Move the original window away from the desktop edge if necessary is deliberately
         # not automatic: require a safe visible drop point outside the source window.
         area=wintypes.RECT(); user.SystemParametersInfoW(48,0,ctypes.byref(area),0)
