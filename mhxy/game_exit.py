@@ -179,7 +179,7 @@ def _inside_exit_button(tip, point):
             and abs(tip[1] - point[1]) <= 5)
 
 
-def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None):
+def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None, on_position=None):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
     target = x, y
@@ -207,7 +207,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         if audit: audit(f"焦点校验 foreground={foreground}, target={hwnd}")
         if foreground != hwnd:
             return f"前台窗口不匹配：{foreground}，目标 {hwnd}"
-        if correction is not None:
+        if exit_click:
             button = user.WindowFromPoint(wintypes.POINT(*target))
             if not button or user.GetAncestor(wintypes.HWND(button), 2) != hwnd:
                 return "退出按钮被其他窗口遮挡"
@@ -224,14 +224,38 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     if not user.SetCursorPos(x, y):
         return fail("SetCursorPos 失败")
     time.sleep(.2 if exit_click else .09)
-    if correction is not None:
+    if exit_click:
         from PIL import ImageGrab
-        reason = check()
-        if reason:
-            return fail(reason)
-        tip = exit_cursor_tip(ImageGrab.grab(bbox=box, all_screens=True), point)
-        if audit:
-            audit(f"校正后游戏光标={tip}, 目标={point}, 安全区=左右16上下5")
+
+        def measure():
+            reason = check()
+            if reason:
+                return None, reason
+            tip = exit_cursor_tip(ImageGrab.grab(bbox=box, all_screens=True), point)
+            cursor = wintypes.POINT()
+            if not user.GetCursorPos(ctypes.byref(cursor)) or abs(cursor.x-x) > 2 or abs(cursor.y-y) > 2:
+                return None, "测量光标时系统鼠标已移动"
+            if audit:
+                audit(f"游戏光标={tip}, 目标={point}, 安全区=左右16上下5")
+            return tip, None
+
+        tip, reason = measure()
+        if reason or tip is None:
+            return fail(reason or "无法识别游戏光标")
+        if correction is None and not _inside_exit_button(tip, point):
+            dx, dy = point[0] - tip[0], point[1] - tip[1]
+            if max(abs(dx), abs(dy)) > 48:
+                return fail("游戏光标偏差过大")
+            x, y = target[0] + dx, target[1] + dy
+            if audit:
+                audit(f"首次点击前光标补偿={(dx, dy)}, screen={(x, y)}")
+            reason = check()
+            if reason or not user.SetCursorPos(x, y):
+                return fail(reason or "光标校正失败")
+            time.sleep(.2)
+            tip, reason = measure()
+            if reason:
+                return fail(reason)
         if not _inside_exit_button(tip, point):
             return fail("无法确认游戏光标位于退出按钮安全区")
     actual = wintypes.POINT()
@@ -252,6 +276,8 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     reason = check()
     if reason:
         return fail(reason)
+    if on_position:
+        on_position((x, y))
     user.mouse_event(0x0002, 0, 0, 0, 0)
     try:
         if exit_click and audit:
@@ -286,6 +312,7 @@ def confirm(hwnd, client, identity, engine, debug=None):
     result = user.SetForegroundWindow(handle)
     report("前置", f"返回={result}, foreground={user.GetForegroundWindow()}")
     correction = None
+    positions = []
     clicks = 0
     previous_box = None
     # Keep the two initial recognition attempts. A retry is allowed only
@@ -343,7 +370,7 @@ def confirm(hwnd, client, identity, engine, debug=None):
                 return False
             # Measure against the actual OS position, including any previous correction.
             local = cursor.x - box[0], cursor.y - box[1]
-            if max(abs(local[i] - point[i] - (correction or (0, 0))[i]) for i in (0, 1)) > 2:
+            if max(abs(local[i] + box[i] - positions[-1][i]) for i in (0, 1)) > 2:
                 report("停止", "重试前鼠标已移动")
                 return False
             correction = local[0] - tip[0], local[1] - tip[1]
@@ -355,7 +382,8 @@ def confirm(hwnd, client, identity, engine, debug=None):
         try:
             clicked = click_button(user, hwnd, client, identity, box, point,
                                    diagnostic=logging.warning,
-                                   audit=click_events.append, exit_click=True, correction=correction)
+                                   audit=click_events.append, exit_click=True, correction=correction,
+                                   on_position=positions.append)
         finally:
             # Buffer while checking/clicking so filesystem I/O cannot delay those checks.
             for event in click_events:
@@ -378,8 +406,8 @@ def confirm(hwnd, client, identity, engine, debug=None):
         if after_point is None:
             report("结果", f"第 {clicks} 次点击后退出弹窗已消失")
             return True
-        if clicks >= 3:
-            report("结果", "第 3 次点击后退出弹窗仍存在，已达重试上限")
+        if clicks >= 2:
+            report("结果", "第 2 次点击后退出弹窗仍存在，已达重试上限")
             return False
         report("结果", f"第 {clicks} 次点击后退出弹窗仍存在，重新识别")
     report("结果", "两次识别均未完成点击")

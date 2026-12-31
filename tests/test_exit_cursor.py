@@ -48,7 +48,7 @@ class ExitCursorTests(unittest.TestCase):
             self.assertFalse(exit_ui._inside_exit_button(tip, center))
 
     def test_retry_requires_visual_confirmation(self):
-        for aligned in (True, False):
+        for aligned in (True, False, None):
             with self.subTest(aligned=aligned):
                 self.check_retry(aligned)
 
@@ -73,10 +73,37 @@ class ExitCursorTests(unittest.TestCase):
         missed = frame((92, 134))
         patch_image = Image.new("RGB", (30, 10))
         template.side_effect = [point, point, point, None]
-        grab.side_effect = [frame(), patch_image, missed, missed, patch_image,
+        grab.side_effect = [frame(), patch_image, missed,
+                            missed if aligned is None else frame(point),
+                            frame(point), frame(point), frame(point).crop((85, 95, 115, 105)),
                             frame((89, 100)) if aligned else missed, frame()]
-        self.assertEqual(exit_ui.confirm(22, "game", lambda h: "game", None, Mock()), aligned)
-        self.assertEqual(user.mouse_event.call_count, 4 if aligned else 2)
-        x, y = user.SetCursorPos.call_args[0]
+        self.assertEqual(exit_ui.confirm(22, "game", lambda h: "game", None, Mock()), bool(aligned))
+        self.assertEqual(user.mouse_event.call_count, 4 if aligned else (0 if aligned is None else 2))
+        moves = [call[0] for call in user.SetCursorPos.call_args_list]
+        self.assertEqual(moves[0], point)
+        self.assertEqual(len(moves), 2 if aligned is None else 3)
+        x, y = moves[1]
         self.assertLessEqual(abs(x-108), 2)
         self.assertLessEqual(abs(y-66), 2)
+
+    @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
+    @patch.object(exit_ui.time, "sleep")
+    @patch("PIL.ImageGrab.grab")
+    def test_first_click_needs_visible_tip(self, grab, sleep, bounds):
+        for tip in (None, (100, 100)):
+            user = Mock()
+            user.WindowFromPoint.return_value = 44
+            user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
+            user.GetAsyncKeyState.return_value = 0
+
+            def cursor(ptr):
+                ptr._obj.x = ptr._obj.y = 100
+                return True
+
+            user.GetCursorPos.side_effect = cursor
+            grab.return_value = frame(tip) if tip else frame()
+            clicked = exit_ui.click_button(user, 22, "game", lambda h: "game",
+                                           bounds.return_value, (100, 100), exit_click=True)
+            self.assertEqual(clicked, bool(tip))
+            user.SetCursorPos.assert_called_once_with(100, 100)
+            self.assertEqual(user.mouse_event.call_count, 2 if tip else 0)
