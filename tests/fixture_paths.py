@@ -2,6 +2,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "fixtures"
+GAME_LOGIN = ROOT / "game_login"
 GEAR = ROOT / "gear"
 MARKET = ROOT / "market"
 MARKET_REGRESSION = ROOT / "market_regression"

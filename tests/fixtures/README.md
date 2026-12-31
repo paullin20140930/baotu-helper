@@ -4,6 +4,7 @@
 
 | 截图内容 | 放置目录 |
 | --- | --- |
+| 启动器、扫码登录、退出确认 | [game_login](game_login/) |
 | 装备属性、符石、灵饰 | [gear](gear/) |
 | 天罡、地煞怪物名牌 | [tiandi](tiandi/) |
 | 二十八星宿蓝色天兵 | [stars](stars/) |
