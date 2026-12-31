@@ -731,20 +731,46 @@ class GameControls:
         dialog.wait_window()
         return result
 
-    def check_exit(self, worker, selected, client, debug, deadline=None):
+    def check_exit(self, worker, selected, client, debug, deadline=None, hidden=frozenset()):
         if worker.is_alive():
             self.header.after(250, self.check_exit, worker, selected, client, debug)
             return
         user = ctypes.windll.user32
         if deadline is None:
             deadline = time.monotonic() + 5
-        remaining = {hwnd for hwnd in selected if user.IsWindow(wintypes.HWND(hwnd))}
+        try:
+            visible_games = windows()
+        except OSError as exc:
+            debug.record("退出验证", f"枚举失败，保留未确认窗口：{exc}")
+            visible_games = None
+        remaining = set()
+        now_hidden = set()
+        reasons = {}
+        for hwnd, (_, pid, _) in selected.items():
+            handle = wintypes.HWND(hwnd)
+            if not user.IsWindow(handle):
+                reasons[hwnd] = "句柄已销毁"
+                continue
+            current_pid = window_pid(hwnd)
+            path = visible_games.get(hwnd) if visible_games is not None else None
+            if (current_pid and current_pid != pid) or (path and path != client):
+                reasons[hwnd] = "原窗口身份已变化"
+                continue
+            # A shared mhtab process may keep hidden HWNDs alive. Require
+            # two consecutive samples, never just a missing title or path.
+            if visible_games is not None and not path and not user.IsWindowVisible(handle):
+                now_hidden.add(hwnd)
+                if hwnd in hidden:
+                    reasons[hwnd] = "连续两次不可见且不在游戏窗口列表"
+                    continue
+            remaining.add(hwnd)
+            reasons[hwnd] = f"仍可见或未确认，PID={current_pid}, 游戏列表匹配={path == client}"
         if remaining and time.monotonic() < deadline:
-            self.header.after(250, self.check_exit, worker, selected, client, debug, deadline)
+            self.header.after(250, self.check_exit, worker, selected, client, debug, deadline, now_hidden)
             return
         closed = len(selected) - len(remaining)
-        for hwnd in selected:
-            debug.record("退出最终验证", f"HWND={hwnd}, exists={hwnd in remaining}")
+        for hwnd, reason in reasons.items():
+            debug.record("退出最终验证", f"HWND={hwnd}, closed={hwnd not in remaining}, {reason}")
         debug.record("退出结束", f"已关闭 {closed}/{len(selected)}；详情：{debug.folder}")
         self.state(False, f"已关闭 {closed}/{len(selected)} 个游戏窗口。" +
                    ("请查看运行日志中的退出原因，或手动确认剩余窗口。" if closed < len(selected) else ""))
