@@ -54,6 +54,14 @@ class GearTests(unittest.TestCase):
         self.assertEqual(restored.load("另一个角色"), {BASE: {}})
         self.assertEqual(restored.load(self.role)[BASE], {})
 
+    def test_sort_fragments(self):
+        from mhxy.gear import parse_boxes
+        def fragment(x, y, text):
+            return ([[x,y],[x+20,y],[x+20,y+12],[x,y+12]], text, .98)
+        result = parse_boxes([fragment(90, 20, "敏捷+23"), fragment(5, 35, "速度+48"),
+                              fragment(5, 22, "防御+40"), fragment(5, 0, "追星踏月")], 1)
+        self.assertEqual(result["stats"].splitlines(), ["防御+40", "敏捷+23", "速度+48"])
+
     def test_values(self):
         self.assertEqual(values("体质-2\n速度+1.5\n速度+2\n抵抗封印命中率+7%"),
                          {"体质": -2, "速度": Decimal("3.5"), "抵抗封印命中率%": 7})
@@ -84,11 +92,15 @@ class GearTests(unittest.TestCase):
             ("饰品1","佩饰",{"气血":427,"防御":62}),
             ("饰品2","耳饰",{"伤害":61,"物理暴击等级":30,"法术防御":13}),
             ("玉魄","命魂之玉",{"伤害":88,"防御":90,"气血":289}),
-            ("鞋子","鞋子",{"速度":48})]:
+            ("鞋子","鞋子",{"速度":52})]:
             with self.subTest(name=name):
                 with Image.open(Path(__file__).resolve().parents[1] / (name + ".png.jpg")) as image:
                     result = scan(image, engine)
                 self.assertEqual(result["slot"], slot)
+                if name == "鞋子":
+                    self.assertEqual(result["stats"].splitlines(), [
+                        "防御+40", "敏捷+23", "速度+48", "敏捷+1", "敏捷+1",
+                        "防御+3", "防御+6", "敏捷+2", "速度+4", "防御+3"])
                 if name == "武器":
                     self.assertEqual([v for v in result["stats"].splitlines() if v.startswith("命中")],
                                      ["命中+809", "命中+4"])

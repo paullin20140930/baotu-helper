@@ -25,13 +25,13 @@ def clean(text):
     return "".join(unicodedata.normalize("NFKC", text).split()).replace("【", "[").replace("】", "]").replace("法防", "法术防御")
 
 
-def parse(lines):
+def parse(lines, positions=None):
     """Propose editable rows. Ignore dated buffs and shared bonuses."""
     raw = "\n".join(lines)
     lines = [clean(line) for line in lines if line.strip()]
     heading = "".join(lines[:2])
     name = next((n for n in NAMES if n in heading), lines[0] if lines else "")
-    text = "|".join(lines)
+    text = ("|" if positions is None else "\n").join(lines)
     slot = NAMES.get(name, "")
     if not slot:
         slot = next((s for s in SLOTS if s in text[:100]), "")
@@ -53,14 +53,25 @@ def parse(lines):
     if slot == "鞋子":
         text = text.replace("捷+", "敏捷+").replace("敏敏捷", "敏捷")
     rows = []
-    for line in text.split("|"):
+    coords = []
+    def append(label):
+        coords.append((y, len(rows) - row_start))
+        rows.append(label)
+
+    for index, line in enumerate(text.split("|") if positions is None else text.splitlines()):
+        y = index if positions is None else positions[index]
+        row_start = len(rows)
         if "套装效果" in line and slot in SLOTS[6:10]:
             break
         if any(x in line for x in ("临时", "已生效", "未生效", "奇袭", ":", "制造者", "套装效果")):
             continue
+        speed = re.fullmatch(r"(?:提升)?自身(\d+(?:\.\d+)?)点速度", line)
+        if speed and "日落西山" in text:
+            append("速度+" + speed[1])
+            continue
         bonus = re.fullmatch(r"提升自身(\d+(?:\.\d+)?)点伤害", line)
         if bonus and ("万里横行" in text or "符石组合" in text):
-            rows.append("伤害+" + bonus[1])
+            append("伤害+" + bonus[1])
             continue
         reverse = re.fullmatch(r"([+-]\d+)(" + "|".join(ATTRS) + ")", line)
         if reverse:
@@ -68,8 +79,24 @@ def parse(lines):
         for m in TOKEN.finditer(line):
             if m.start() and line[m.start()-1] == "时":
                 continue
-            rows.append(m.group())
-    return dict(name=name, slot=slot, stats="\n".join(rows), notes=raw)
+            append(m.group())
+    result = dict(name=name, slot=slot, stats="\n".join(rows), notes=raw)
+    if positions is not None:
+        result["_coords"] = coords
+    return result
+
+
+def parse_boxes(boxes, scale):
+    # Match fragments on the same baseline before parsing split numbers.
+    ordered = sorted(((box[0][1]+box[2][1])/(2*scale), box[0][0], text)
+                     for box, text, _ in boxes if text.strip())
+    lines, positions = [], []
+    for y, x, text in ordered:
+        if not positions or y - positions[-1] > 5:
+            positions.append(y)
+            lines.append([])
+        lines[-1].append((x, text))
+    return parse(["|".join(t for _, t in sorted(row)) for row in lines], positions)
 
 
 def scan(image, engine):
@@ -84,9 +111,11 @@ def scan(image, engine):
         green = cv2.resize(green, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
     boxes = engine(pixels)[0] or []
     scale = pixels.shape[0]/image.height
-    first = parse([row[1] for row in boxes])
-    second = parse([row[1] for row in engine(green)[0] or []])
-    return recover_rows(image, boxes, reconcile(first, second), engine, scale)
+    first = parse_boxes(boxes, scale)
+    second = parse_boxes(engine(green)[0] or [], scale)
+    result = recover_rows(image, boxes, reconcile(first, second), engine, scale)
+    result.pop("_coords", None)
+    return result
 
 
 def recover_rows(image, boxes, reading, engine, scale):
@@ -121,7 +150,7 @@ def recover_rows(image, boxes, reading, engine, scale):
         for y in range(int(run[0])+6, int(run[-1])-4, 14):
             if not any(abs(y-other)<6 for other in candidates):
                 candidates.add(y)
-    extra = []
+    extra, positions = [], [0]
     last = -10
     for y in sorted(candidates):
         if y-last < 7 or y < 7 or y+7 > len(rgb):
@@ -148,9 +177,10 @@ def recover_rows(image, boxes, reading, engine, scale):
                     line = enhanced
                     break
         extra.append(line)
+        positions.append(y)
     if not extra:
         return reading
-    recovered = parse([reading["name"]] + extra)
+    recovered = parse([reading["name"]] + extra, positions)
     recovered["slot"] = reading["slot"]
     return reconcile(reading, recovered)
 
@@ -167,14 +197,28 @@ def reconcile(first, second):
     groups = {}
     for reading in (first, second):
         candidate = {}
-        for line in reading["stats"].splitlines():
+        for i, line in enumerate(reading["stats"].splitlines()):
             key = TOKEN.fullmatch(line)[1]
-            candidate.setdefault(key, []).append(line)
+            coord = reading["_coords"][i] if "_coords" in reading else (i, 0)
+            candidate.setdefault(key, []).append((coord, line))
         for key, rows in candidate.items():
             old = groups.get(key, [])
-            if len(rows) > len(old) and all(rows.count(r) >= old.count(r) for r in old):
+            # When the same values are read again, keep their shared line coordinates.
+            if len(rows) >= len(old) and not (Counter(r for _, r in old) - Counter(r for _, r in rows)):
                 groups[key] = rows
-    result["stats"] = "\n".join(row for rows in groups.values() for row in rows)
+    entries = sorted((entry for rows in groups.values() for entry in rows), key=lambda e: e[0])
+    if "_coords" in first:
+        # The contrast pass can move the center of a label by a few pixels.
+        start = 0
+        while start < len(entries):
+            end = start + 1
+            while end < len(entries) and entries[end][0][0] - entries[start][0][0] <= 5:
+                end += 1
+            entries[start:end] = sorted(entries[start:end], key=lambda e: e[0][1])
+            start = end
+    result["stats"] = "\n".join(label for _, label in entries)
+    if "_coords" in first:
+        result["_coords"] = [pos for pos, _ in entries]
     return result
 
 
