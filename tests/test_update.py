@@ -10,6 +10,25 @@ from mhxy import update as u
 
 
 class UpdateTests(unittest.TestCase):
+    @patch("mhxy.update.time.sleep")
+    def test_partial_cleanup_retries_after_done_is_removed(self, sleep):
+        marker = self.work / "done"
+        marker.touch()
+        def remove(path):
+            if marker.exists():
+                marker.unlink()
+                raise PermissionError("DLL locked")
+            path.rmdir()
+        with patch.object(u.shutil, "rmtree", side_effect=remove):
+            u.cleanup_update(self.work)
+        self.assertFalse(self.work.exists())
+
+    @patch("mhxy.update.time.sleep")
+    def test_cleanup_preserves_unconfirmed_backup(self, sleep):
+        (self.work / "backup").mkdir()
+        u.cleanup_update(self.work)
+        self.assertTrue((self.work / "backup").is_dir())
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

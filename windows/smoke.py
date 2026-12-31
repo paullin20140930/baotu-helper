@@ -1,6 +1,7 @@
 
 """Run from the extracted MHXY directory with its bundled python.exe."""
 
+import os
 import subprocess
 import wave
 import winsound
@@ -289,7 +290,7 @@ try:
         import time
         import traceback
 
-        probe_deadline = time.monotonic() + 20
+        probe_deadline = time.monotonic() + 70
 
         def probe_restart():
             try:
@@ -304,7 +305,8 @@ try:
                 mode = hot.update_mode() if hot else None
                 hwnd = getattr(hot, "hwnd", None)
 
-                if admin and page == "首页" and mode == "on":
+                # Keep the application alive while its cleanup thread waits for the installer.
+                if admin and page == "首页" and mode == "on" and update_work and not Path(update_work).exists():
                     app.close()
                     (base / "restart-ok").touch()
                     return
@@ -318,7 +320,7 @@ try:
                     f"admin={admin}, "
                     f"page={page!r}, "
                     f"hotkey_mode={mode!r}, "
-                    f"hwnd={hwnd}"
+                    f"hwnd={hwnd}, cleanup_pending={Path(update_work).exists()}"
                 )
 
             except Exception:
@@ -419,6 +421,7 @@ try:
             str(work)
         ],
         cwd=str(base),
+        env=dict(os.environ, MHXY_INSTALLER_TEST="1"),
         check=True,
         timeout=20
     )
@@ -428,14 +431,15 @@ try:
         flush=True
     )
 
-    deadline = time.monotonic() + 75
-
-    while work.exists() and time.monotonic() < deadline:
+    deadline = time.monotonic() + 125
+    while work.exists():
+        for report in (work / "installer-error.txt", base / "restart-error.txt"):
+            if report.is_file():
+                raise AssertionError(report.read_text(encoding="utf8"))
+        if time.monotonic() >= deadline:
+            markers = [name for name in ("waiting", "ready", "done") if (work / name).exists()]
+            raise AssertionError(f"Installer timeout: markers={markers}, remaining={list(work.glob('*'))}")
         time.sleep(.25)
-
-    assert not work.exists(), (
-        "Installer did not complete the startup handshake"
-    )
 
     assert (
         (base / update.VERSION).read_text().strip()

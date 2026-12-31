@@ -159,6 +159,26 @@ def ensure_admin(base, work, retried=False):
     raise RuntimeError("等待管理员启动超时")
 
 
+def cleanup_update(work):
+    for _ in range(120):
+        time.sleep(.5)
+        if (work / "done").is_file():
+            break
+    else:
+        return
+    # A DLL or the working directory may still be locked after pythonw exits.
+    # Keep retrying even if a partial removal already deleted the done marker.
+    for _ in range(30):
+        try:
+            (work / "runner/pythonw.exe").unlink(missing_ok=True)
+            shutil.rmtree(work)
+            return
+        except OSError:
+            if not work.exists():
+                return
+            time.sleep(.25)
+
+
 def confirm_start(base, work):
     if not valid_restart(base, work):
         return
@@ -166,18 +186,7 @@ def confirm_start(base, work):
     mode = marker.read_text(encoding="ascii") if marker.is_file() else ""
     (work / "ready").touch()
 
-    def cleanup():
-        for _ in range(120):
-            time.sleep(.5)
-            if (work / "done").is_file():
-                # Wait for the helper to release pythonw.exe before cleanup.
-                try:
-                    (work / "runner/pythonw.exe").unlink()
-                except PermissionError:
-                    continue
-                shutil.rmtree(work, ignore_errors=True)
-                return
-    Thread(target=cleanup, daemon=True).start()
+    Thread(target=cleanup_update, args=(work,), daemon=True).start()
     return mode if mode in ("on", "off") else None
 
 
@@ -267,6 +276,10 @@ if __name__ == "__main__":
     try:
         install(folder, workdir, int(sys.argv[2]))
     except Exception as error:
+        if os.environ.get("MHXY_INSTALLER_TEST") == "1":
+            import traceback
+            (workdir / "installer-error.txt").write_text(traceback.format_exc(), encoding="utf8")
+            sys.exit(1)
         if not (workdir / "waiting").exists():
             sys.exit(1)
         ctypes.windll.user32.MessageBoxW(None, f"更新失败：{error}\n请检查安装目录。备份位置：{workdir}",
