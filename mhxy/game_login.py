@@ -48,7 +48,7 @@ def template_step(image, launcher, report=None):
                 best, point = score, (x+px+a//2,y+py+c//2)
     if report:
         report(name, best, point)
-    if best >= (.85 if launcher else .70):
+    if best >= (.80 if launcher else .70):
         return ("登录" if launcher else "下一步"), point
     return None
 
