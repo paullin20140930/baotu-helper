@@ -4,6 +4,7 @@
 CoordMode("Mouse", "Client")
 
 RunningMode := ""
+BattleTrace := ""
 SoloWindow := 0
 SoloStep := 0
 CancelRequested := false
@@ -101,6 +102,16 @@ TextFocused() {
 }
 
 if A_Args.Length && A_Args[1] = "--self-test" {
+    traceFile := A_Temp "\MHXY-hotkey-test-" DllCall("GetCurrentProcessId") ".log"
+    BattleTrace := "自检开始"
+    TraceOne("切回成功")
+    FlushOne(traceFile)
+    if BattleTrace != "" || !FileExist(traceFile) || !InStr(FileRead(traceFile, "UTF-8"), "切回成功")
+        ExitApp(18)
+    FileDelete(traceFile)
+    TraceOne("未启用")
+    if BattleTrace != ""
+        ExitApp(19)
     SoloWindow := 123
     if HotkeyState() != "hero"
         ExitApp(16)
@@ -276,6 +287,7 @@ CancelOperation(button) {
         return
 
     CancelRequested := true
+    TraceOne("鼠标取消 " button)
 
     ToolTip("操作已停止")
     SetTimer(() => ToolTip(), -1000)
@@ -316,6 +328,34 @@ IsOtherGame(previous, target, title) {
     return target && target != previous && RegExMatch(title, "i)^梦幻西游\s*ONLINE(?:$|[\s（(-])")
 }
 
+; Only shortcut 1 starts a trace. No disk writes while waiting for user input.
+TraceOne(detail) {
+    global BattleTrace
+    if BattleTrace = ""
+        return
+    try {
+        BattleTrace .= FormatTime(, "HH:mm:ss") "." A_MSec "  " detail
+            . "  前台=" DllCall("GetForegroundWindow", "Ptr") "`r`n"
+    }
+}
+
+FlushOne(path := "") {
+    global BattleTrace
+    batch := BattleTrace
+    BattleTrace := ""
+    if batch = ""
+        return
+    try {
+        if path = "" {
+            DirCreate(A_AppData "\MHXY")
+            path := A_AppData "\MHXY\hotkey1.log"
+        }
+        if FileExist(path) && FileGetSize(path) >= 262144
+            FileMove(path, path ".old", 1)
+        FileAppend(batch, path, "UTF-8")
+    }
+}
+
 NextSoloStep(step, key) {
     if step = 0 && key = 1
         return 1
@@ -326,8 +366,20 @@ NextSoloStep(step, key) {
 
 SoloInput(key) {
     global SoloWindow, SoloStep
-    if SoloWindow && WinActive("ahk_id " SoloWindow) && !ShouldStop() && !TextFocused()
+    if !SoloWindow
+        return
+    if !WinActive("ahk_id " SoloWindow)
+        TraceOne("忽略操作键：单开窗口失焦")
+    else if ShouldStop()
+        TraceOne("忽略操作键：已停止")
+    else if TextFocused()
+        TraceOne("忽略操作键：输入框有焦点")
+    else {
+        previous := SoloStep
         SoloStep := NextSoloStep(SoloStep, key)
+        action := key = 1 ? "人物 F1-F8" : "宠物 Alt+" Chr(key)
+        TraceOne(action "，阶段 " previous " -> " SoloStep)
+    }
 }
 
 OtherClient(origin) {
@@ -344,15 +396,21 @@ OtherClient(origin) {
 
 ActivateClient(source, target) {
     Loop 3 {
-        if ShouldStop() || !WinExist("ahk_id " target)
+        if ShouldStop() || !WinExist("ahk_id " target) {
+            TraceOne(ShouldStop() ? "激活中断：已停止" : "激活中断：目标窗口不存在")
             return false
+        }
         if WinActive("ahk_id " target)
             return true
-        if !WinActive("ahk_id " source)
+        if !WinActive("ahk_id " source) {
+            TraceOne("激活中断：原前台窗口失焦，预期=" source)
             return false
+        }
+        TraceOne("激活尝试 " A_Index "/3，目标=" target)
         WinActivate("ahk_id " target)
         if WinWaitActive("ahk_id " target,, 0.35)
             return true
+        TraceOne("激活等待超时，目标=" target)
     }
     return false
 }
@@ -362,11 +420,15 @@ WaitForSolo(target) {
     started := A_TickCount
     while A_TickCount - started < 30000 {
         Sleep(25)
-        if ShouldStop() || !WinActive("ahk_id " target)
+        if ShouldStop() || !WinActive("ahk_id " target) {
+            TraceOne("等待中断，阶段=" SoloStep "，已停止=" ShouldStop())
             return false
+        }
         if SoloStep > 1 && !GetKeyState("Alt", "P") && !GetKeyState(Chr(SoloStep), "P")
             return true
     }
+    TraceOne("等待超时，阶段=" SoloStep "，Alt按住=" GetKeyState("Alt", "P")
+        . "，宠物键按住=" (SoloStep > 1 && GetKeyState(Chr(SoloStep), "P")))
     return false
 }
 
@@ -376,11 +438,15 @@ FinishSolo(origin, target, manual) {
     ; Arm before activation so even an immediate F key is observed.
     SoloWindow := manual ? target : 0
     try {
-        if !ActivateClient(origin, target)
+        if !ActivateClient(origin, target) {
+            TraceOne("切入单开失败")
             return
+        }
         if manual {
+            TraceOne("已进入单开，等待人物技能")
             if !WaitForSolo(target)
                 return
+            TraceOne("宠物组合键已松开，等待切回")
         } else {
             Loop 2 {
                 Sleep(150)
@@ -392,8 +458,12 @@ FinishSolo(origin, target, manual) {
         Sleep(150)
         if !ShouldStop() && WinActive("ahk_id " target)
             && IsOtherGame(target, origin, WinGetTitle(origin))
-            && WinGetProcessPath(origin) = WinGetProcessPath(target)
-            ActivateClient(target, origin)
+            && WinGetProcessPath(origin) = WinGetProcessPath(target) {
+            returned := ActivateClient(target, origin)
+            TraceOne(returned ? "切回成功" : "切回失败")
+        } else {
+            TraceOne("切回前校验未通过，已停止=" ShouldStop() "，原窗口=" origin "，单开=" target)
+        }
     } finally {
         SoloWindow := 0
         SoloStep := 0
@@ -401,12 +471,17 @@ FinishSolo(origin, target, manual) {
 }
 
 OperateAll(key) {
+    global BattleTrace, CancelRequested
     origin := WinExist("A")
     if !origin || !IsOtherGame(0, origin, WinGetTitle(origin)) || !BeginOperation("battle")
         return
     try {
+        if key = "!q"
+            BattleTrace := "`r`n" FormatTime(, "yyyy-MM-dd HH:mm:ss") "  快捷键1 原窗口=" origin "`r`n"
         target := OtherClient(origin)
+        TraceOne("单开目标=" target)
         Loop 4 {
+            TraceOne("四开操作 " A_Index "/4")
             Loop 2 {
                 if ShouldStop() || !WinActive("ahk_id " origin)
                     return
@@ -422,10 +497,17 @@ OperateAll(key) {
             && IsOtherGame(origin, target, WinGetTitle(target))
             && WinGetProcessPath(origin) = WinGetProcessPath(target)
             FinishSolo(origin, target, key = "!q")
+        else
+            TraceOne("未进入单开：无目标或切换前校验失败")
     } catch TargetError {
+        TraceOne("窗口已失效")
         ; A game window closed during the operation. Never send to a replacement.
         return
     } finally {
+        if key = "!q" {
+            TraceOne("操作结束，取消=" CancelRequested "，暂停=" A_IsSuspended)
+            FlushOne()
+        }
         EndOperation()
     }
 }
