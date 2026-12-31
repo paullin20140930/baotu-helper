@@ -116,3 +116,29 @@ class ExitTabTests(unittest.TestCase):
         self.run_exit()
         self.confirm.assert_not_called()
         self.user.PostMessageW.assert_not_called()
+
+    def test_second_window_recovers_after_empty_foreground(self):
+        self.strip.return_value = row(1)
+        def foreground():
+            # First activation of the second window coincides with the
+            # previous window disappearing, then the next attempt succeeds.
+            return {1: 7, 2: None, 3: 8}[self.user.SetForegroundWindow.call_count]
+
+        self.user.GetForegroundWindow.side_effect = foreground
+        game.close_clients(dict.fromkeys((7, 8), ("game", 11, "A")), "game")
+        self.assertEqual([c.args[0].value for c in self.user.PostMessageW.call_args_list], [7, 8])
+        self.assertEqual(self.user.SetForegroundWindow.call_count, 3)
+
+    def test_empty_foreground_retries_are_bounded(self):
+        self.user.GetForegroundWindow.return_value = None
+        self.run_exit()
+        self.assertEqual(self.user.SetForegroundWindow.call_count, 4)
+        self.click.assert_not_called()
+        self.user.PostMessageW.assert_not_called()
+
+    def test_other_window_takes_focus_during_wait(self):
+        self.user.GetForegroundWindow.side_effect = [None, 99]
+        self.run_exit()
+        self.user.SetForegroundWindow.assert_called_once()
+        self.click.assert_not_called()
+        self.user.PostMessageW.assert_not_called()

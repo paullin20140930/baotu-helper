@@ -813,9 +813,33 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
         return
     if user.IsIconic(handle):
         user.ShowWindowAsync(handle, 9)
-    user.BringWindowToTop(handle)
-    user.SetForegroundWindow(handle)
-    time.sleep(.35)
+    # Windows can briefly report no foreground window while the previous
+    # client disappears. Retry only that transition, never a user switch.
+    for attempt in range(4):
+        if attempt:
+            time.sleep(.25)
+            foreground = user.GetForegroundWindow()
+            if foreground == hwnd:
+                break
+            if foreground or guarded(hwnd) != client:
+                log("跳过", f"重试前焦点或身份变化，前台={foreground}")
+                return
+        user.BringWindowToTop(handle)
+        user.SetForegroundWindow(handle)
+        time.sleep(.35)
+        foreground = user.GetForegroundWindow()
+        log("前置", f"第 {attempt+1} 次激活，前台={foreground}, 目标={hwnd}")
+        if foreground == hwnd:
+            break
+        if foreground:
+            log("跳过", "其他窗口已取得焦点")
+            return
+    else:
+        log("跳过", "重试 3 次仍无前台窗口")
+        return
+    if guarded(hwnd) != client:
+        log("跳过", "激活后窗口身份变化")
+        return
     box = bounds(user, handle)
 
     def ready():
