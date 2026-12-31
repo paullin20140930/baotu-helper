@@ -35,6 +35,41 @@ class TiandiTests(unittest.TestCase):
         rgb[:, 82:100] = 0
         self.assertFalse(detector.detect(rgb))
 
+    def test_two_disha_with_overlap_and_right_clipping(self):
+        rgb = load_rgb(TIANDI / "dixiong_edge.png")
+        detector = Tiandi()
+        for cut in (0, 5, 7):
+            with self.subTest(cut=cut):
+                hits = detector.detect(rgb[:, :rgb.shape[1]-cut])
+                self.assertCountEqual(hits, [(77, 79, 48, 16), (737, 19, 47-cut, 16)])
+                self.assertEqual(detector.names, ["地煞星", "地煞星"])
+        self.assertFalse(Tiandi(earth=False).detect(rgb))
+        # Once 星 is too short, the independent prefix still finds this target.
+        self.assertCountEqual(detector.detect(rgb[:, :-8]), [(77, 79, 48, 16), (673, 19, 64, 16)])
+        rgb[:, 673:737] = 0
+        rgb[:, 737:753] = 0
+        self.assertEqual(detector.detect(rgb), [(77, 79, 48, 16)])
+
+    def test_prefix_without_any_star_name(self):
+        detector = Tiandi(sky=False)
+        detector.engine = Mock(return_value=([], None))
+        for file, x, y, size in [("dikuang.jpg", 602, 537, 16),
+                                  ("dizhou_bottom.jpg", 563, 802, 13),
+                                  ("dixiong_edge.png", 737, 19, 16)]:
+            with self.subTest(file=file):
+                rgb = load_rgb(TIANDI / file)[y-4:y+size+3, x-4*size-6:x]
+                self.assertEqual(detector.detect(rgb), [(6, 4, 4*size, size)])
+                self.assertFalse(Tiandi(sky=False, earth=False).detect(rgb))
+
+    def test_ocr_prefix_whitelist(self):
+        from unittest.mock import patch
+        rgb = np.zeros((30, 80, 3), dtype=np.uint8)
+        with patch("mhxy.tiandi.yellow_labels", return_value=(rgb[:, :, 0], [(5, 4, 60, 16)])):
+            for word in ("小有所成", "伏虎斩妖", "御风神行", "履水吐焰", "摄魂追魄", "其他名字"):
+                detector = Tiandi(sky=False)
+                detector.engine = Mock(return_value=([(word, .95)], None))
+                self.assertEqual(bool(detector.detect(rgb)), word != "其他名字")
+
     def test_small_suffix_requires_disha(self):
         detector = Tiandi(sky=False)
         rgb = load_rgb(TIANDI / "tianying.jpg")
