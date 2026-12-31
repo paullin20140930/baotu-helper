@@ -16,6 +16,7 @@ from pathlib import PureWindowsPath
 from .ocr import create_engine
 from .game_exit import bounds, click_button, confirm
 from tkinter import filedialog, messagebox, ttk
+import tkinter as tk
 
 from .window_path import executable
 
@@ -497,6 +498,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
             if len(ready) == total and not stop.is_set():
                 placed = tile(ready) if total > 1 else 1
                 suffix = "" if placed == total else "部分窗口未平铺。"
+                before.completed = dict(ready)
                 messages.put(f"{total} 个窗口已进入扫码加载，请逐个扫码。{suffix}")
                 return
             messages.put(f"{reason} · 登录点击 {len(login_sent)}/{total}" if not client_count else f"{reason} · 下一步完成 {len(ready)}/{total}")
@@ -517,6 +519,7 @@ class GameControls:
         self.busy = False
         self.launch_path = None
         self.log = None
+        self.launched_windows = {}
         self.buttons = [
             button(header, "启动设置", self.configure, "#496476"),
             button(header, "一键退出游戏", self.quit_games, "#944531"),
@@ -647,6 +650,9 @@ class GameControls:
             self.status.config(text="正在停止…" if stop.is_set() else self.state_message)
             self.header.after(200, self.poll_login, worker, stop, messages)
         else:
+            for h, path in getattr(self.before, "completed", {}).items():
+                if identity(h) == path:
+                    self.launched_windows[h] = (path, window_pid(h))
             self.buttons[-1].config(text="一键启动", command=self.launch)
             self.state(False, "已停止等待，请手动登录。" if stop.is_set() else self.state_message)
 
@@ -675,20 +681,51 @@ class GameControls:
             return
         if not client:
             if len(paths) != 1:
-                self.state(False, "检测到多个游戏安装路径，请只保留要绑定的客户端后重试。")
+                self.state(False, "检测到多个游戏安装路径，请先设置客户端。")
                 return
             client = paths.pop()
-            if not messagebox.askyesno("首次确认退出范围",
-                    f"关闭以下程序的全部 {len(targets)} 个游戏窗口？\n{client}\n\n以后点击将直接关闭该路径下的游戏窗口。",
-                    parent=self.header):
-                return
-            if not self.save(dict(self.data, client=client)):
-                return
-        selected = {h: path for h, path in targets.items() if path == client}
+        candidates = {h: (path, window_pid(h), caption(h)) for h, path in targets.items()
+                      if path == client and window_pid(h)}
+        selected = self.select_exit_windows(candidates)
+        if not selected:
+            return
+        if not self.data.get("client") and not self.save(dict(self.data, client=client)):
+            return
         self.state(True, f"正在退出 {len(selected)} 个窗口，请暂时不要切换窗口。")
         worker = Thread(target=close_clients, args=(selected, client), daemon=True)
         worker.start()
         self.header.after(250, self.check_exit, worker, selected, client)
+
+    def select_exit_windows(self, candidates):
+        dialog = tk.Toplevel(self.header)
+        dialog.title("选择要退出的游戏窗口")
+        dialog.transient(self.header.winfo_toplevel())
+        dialog.resizable(True, True)
+        ttk.Label(dialog, text="仅退出勾选的窗口；请核对角色名称。多 Tab 窗口请先手动拆分。", wraplength=540).pack(padx=14, pady=12)
+        frame = ttk.Frame(dialog)
+        frame.pack(fill="both", expand=True, padx=12)
+        choices = {}
+        for h, (path, pid, title) in candidates.items():
+            # No automatic selection: HWNDs can be reused after a game closes.
+            var = tk.BooleanVar(dialog, False)
+            choices[h] = var
+            tag = "本次工具箱启动" if self.launched_windows.get(h) == (path, pid) else "其他窗口"
+            ttk.Checkbutton(frame, variable=var, text=f"{title}  |  HWND={h}  |  {tag}").pack(anchor="w", pady=3)
+        result = {}
+        def accept():
+            chosen = {h: candidates[h] for h, var in choices.items() if var.get()}
+            if chosen and messagebox.askyesno("确认退出", f"仅退出所选 {len(chosen)} 个窗口？", parent=dialog):
+                result.update(chosen)
+                dialog.destroy()
+        bar = ttk.Frame(dialog)
+        bar.pack(fill="x", padx=12, pady=12)
+        ttk.Button(bar, text="全选", command=lambda: [v.set(True) for v in choices.values()]).pack(side="left")
+        ttk.Button(bar, text="全不选", command=lambda: [v.set(False) for v in choices.values()]).pack(side="left")
+        ttk.Button(bar, text="取消", command=dialog.destroy).pack(side="right")
+        ttk.Button(bar, text="退出所选", command=accept).pack(side="right")
+        dialog.grab_set()
+        dialog.wait_window()
+        return result
 
     def check_exit(self, worker, selected, client):
         if worker.is_alive():
@@ -701,29 +738,40 @@ class GameControls:
 
 def close_clients(selected, client):
     engine = None
-    for hwnd, path in selected.items():
+    user = ctypes.windll.user32
+    from PIL import ImageGrab
+    user.GetForegroundWindow.restype = wintypes.HWND
+    for hwnd, (path, pid, title) in selected.items():
         try:
-            seen = set()
-            for _ in range(5):
-                role = caption(hwnd)
-                if not role or role in seen or not request_close({hwnd: path}, client):
-                    break
-                seen.add(role)
-                time.sleep(.4)
-                if identity(hwnd) != client:
-                    break
-                if engine is None:
-                    engine = create_engine()
-                if not confirm(hwnd, client, identity, engine):
-                    break
-                # A successful tab exit normally selects the next character.
-                for _ in range(20):
-                    time.sleep(.25)
-                    if identity(hwnd) != client or caption(hwnd) != role:
-                        break
-                if identity(hwnd) != client or caption(hwnd) == role:
-                    break
-                time.sleep(.6)
+            def guarded(target):
+                if target == hwnd and window_pid(target) == pid and caption(target) == title:
+                    return identity(target)
+            if guarded(hwnd) != client or path != client:
+                continue
+            handle = wintypes.HWND(hwnd)
+            if user.IsIconic(handle):
+                user.ShowWindowAsync(handle, 9)
+            user.BringWindowToTop(handle)
+            user.SetForegroundWindow(handle)
+            time.sleep(.35)
+            box = bounds(user, handle)
+            if not box or guarded(hwnd) != client or user.GetForegroundWindow() != hwnd:
+                continue
+            _, tabs = tab_controls(ImageGrab.grab(bbox=box, all_screens=True))
+            if len(tabs) != 1:
+                logging.warning("Skip exit: cannot confirm single tab HWND=%s tabs=%s", hwnd, len(tabs))
+                continue
+            if guarded(hwnd) != client or user.GetForegroundWindow() != hwnd:
+                continue
+            if not user.PostMessageW(handle, 0x0010, 0, 0):
+                continue
+            time.sleep(.4)
+            if guarded(hwnd) != client:
+                continue
+            if engine is None:
+                engine = create_engine()
+            confirm(hwnd, client, guarded, engine)
+            # Never repeat WM_CLOSE on a surviving HWND: it may now show another role.
         except Exception:
             logging.exception("无法自动确认游戏退出")
     time.sleep(1)
@@ -883,7 +931,23 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
                 match=template_step(img,False)
                 if match:
                     click(h,p,box,match[1]); return True
-            wait_for(next_page)
+            for attempt in range(3):
+                wait_for(next_page)
+                stop.wait(.3); check()
+                until=time.monotonic()+2
+                absent=0
+                while time.monotonic()<until:
+                    refresh()
+                    box,img=capture(h,p)
+                    if template_step(img,False) is None:
+                        absent+=1
+                        if absent>=2: break
+                    else: absent=0
+                    stop.wait(.15); check()
+                if absent>=2: break
+                if log: log.record('下一步重试',f'Tab={i+1}, attempt={attempt+1}')
+            else:
+                raise RuntimeError(f'Tab {i+1} 下一步未确认')
             messages.put(f'下一步 {i+1}/{total}')
             if log: log.record('Tab 下一步',f'{i+1}/{total}, HWND={h}')
             if i+1<total:
@@ -950,6 +1014,7 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
         found=clients()
         if len(found)!=total: raise RuntimeError('独立窗口数量不符')
         placed=tile(found) if total>1 else 1
+        before.completed = dict(found)
         messages.put(f'{total} 个窗口正在加载二维码，已平铺 {placed} 个窗口。')
     except Exception as exc:
         logging.exception('Tab launch failed')
