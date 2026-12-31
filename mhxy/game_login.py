@@ -131,3 +131,17 @@ def login_step(image, launcher, engine):
             cx, cy = map(int, np.mean(labels["扫码登录"], axis=0))
             return "扫码登录", (left+cx, top+cy)
     return "等待登录页", None
+
+
+def qr_ready(image):
+    """Detect QR geometry only; never decode login credentials."""
+    w, h = image.size
+    panel = np.asarray(image.crop((int(w*.20), int(h*.25), int(w*.65), int(h*.85))).convert("L"))
+    try:
+        found, points = cv2.QRCodeDetector().detect(panel)
+        if found and points is not None:
+            x, y, a, b = cv2.boundingRect(points)
+            return .07 < a/w < .4 and .75 < a/max(b,1) < 1.3
+    except cv2.error:
+        pass
+    return False

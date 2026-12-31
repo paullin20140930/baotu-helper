@@ -217,7 +217,8 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     def report(name, score, point):
         if log:
             log.record(f"PID {pid} 模板", f"HWND={hwnd}, {name}, score={score:.3f}, point={point}")
-    matched = template_step(image, launcher, report)
+    from .game_login import qr_ready
+    matched = ("扫码就绪", None) if not launcher and qr_ready(image) else template_step(image, launcher, report)
     if matched:
         step, point = matched
     elif allow_ocr:
@@ -394,7 +395,6 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
     cooldown = {}
     locked = {}
     deadline = time.monotonic() + 180
-    phase = 1
     attempts = {}
     last_ocr = {}
     next_clicked_at = {}
@@ -409,17 +409,12 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
             ready = {h: p for h, p in ready.items() if visible.get(h) == p}
             reason = "等待游戏打开" if new else "未发现可操作的新窗口，请查看启动日志"
             client_count = sum(1 for h in new if groups.get(h, (("window", h), []))[0][0] == "window" and PureWindowsPath(new[h]).stem.lower() == "mhtab")
-            if phase == 1 and (len(login_sent) >= total or client_count >= total):
-                phase = 2
-                if log:
-                    log.record("阶段", f"登录点击 {len(login_sent)}/{total}，新客户端 {client_count}/{total}，开始处理客户端")
             for representative, path in new.items():
                 if stop.is_set():
                     return
                 key, candidates = groups.get(representative, (("window", representative), [(representative, path)]))
-                if phase == 1 and (key[0] != "launcher" or key in login_sent):
-                    continue
-                if phase == 2 and key[0] == "launcher":
+                phase = 1 if key[0] == "launcher" else 2
+                if phase == 1 and (key in login_sent or client_count >= total):
                     continue
                 if any(h in ready for h, _ in candidates):
                     continue
@@ -498,7 +493,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 suffix = "" if placed == total else "部分窗口未平铺。"
                 messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
                 return
-            messages.put(f"{reason} · 登录点击 {len(login_sent)}/{total}" if phase == 1 else f"{reason} · 扫码页 {len(ready)}/{total}")
+            messages.put(f"{reason} · 登录点击 {len(login_sent)}/{total}" if not client_count else f"{reason} · 扫码页 {len(ready)}/{total}")
             stop.wait(.3)
         if log:
             log.record("超时", f"登录点击={login_sent}, 尝试={attempts}")
@@ -528,7 +523,15 @@ class GameControls:
         self.count.current(self.data.get("count", 5) - 1)
         self.count.pack(side="right", padx=4)
         self.count.bind("<<ComboboxSelected>>", self.change_count)
+        self.mode = ttk.Combobox(header, width=13, state="readonly", values=["独立窗口多开", "快速多开（Tab）"])
+        self.mode.current(1 if self.data.get("mode") == "tab" else 0)
+        self.mode.pack(side="right", padx=4)
+        self.mode.bind("<<ComboboxSelected>>", self.change_mode)
         self.describe()
+
+    def change_mode(self, event):
+        if not self.save(dict(self.data, mode="tab" if self.mode.current() == 1 else "independent")):
+            self.mode.current(1 if self.data.get("mode") == "tab" else 0)
 
     def change_count(self, event):
         if not self.save(dict(self.data, count=self.count.current() + 1)):
@@ -557,7 +560,7 @@ class GameControls:
                                           filetypes=[("游戏程序", "*.exe *.lnk")])
         if not path or Path(path).suffix.lower() not in (".exe", ".lnk"):
             return False
-        data = dict(launcher=path, count=self.data.get("count", 5))
+        data = dict(launcher=path, count=self.data.get("count", 5), mode=self.data.get("mode", "independent"))
         if "launcher" not in self.data and self.data.get("client"):
             data["client"] = self.data["client"]
         return self.save(data)
@@ -565,6 +568,7 @@ class GameControls:
     def state(self, busy, text):
         self.busy = busy
         self.count.config(state="disabled" if busy else "readonly")
+        self.mode.config(state="disabled" if busy else "readonly")
         for control in self.buttons:
             control.config(state="disabled" if busy else "normal")
         self.status.config(text=text)
@@ -588,7 +592,7 @@ class GameControls:
 
     def start_one(self, done):
         path = Path(self.data["launcher"])
-        total = self.data["count"]
+        total = 1 if self.data.get("mode") == "tab" else self.data["count"]
         try:
             shell = ctypes.windll.shell32.ShellExecuteW
             shell.restype = ctypes.c_void_p
@@ -609,7 +613,7 @@ class GameControls:
         except OSError as exc:
             self.state(False, str(exc))
             return
-        total = self.data["count"]
+        total = 1 if self.data.get("mode") == "tab" else self.data["count"]
         if len(opened) >= total or sent == total:
             self.header.after(0, self.arrange)
         elif len(opened) >= sent or remaining <= 1:
@@ -619,7 +623,7 @@ class GameControls:
 
     def arrange(self):
         stop, messages = Event(), Queue()
-        worker = Thread(target=wait_login, daemon=True,
+        worker = Thread(target=wait_tabs if self.data.get("mode") == "tab" else wait_login, daemon=True,
                         args=(self.before, self.data["count"], stop, messages, self.launch_path, self.log))
         self.buttons[-1].config(state="normal", text="停止等待", command=stop.set)
         self.header.bind("<Destroy>", lambda event: stop.set())
@@ -747,3 +751,143 @@ def tile(targets):
         if user.SetWindowPos(handle, None, *cell, 0x4014):
             placed += 1
     return placed
+
+_TAB_PLUS = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAARCAIAAABbzbuTAAABCGlDQ1BJQ0MgUHJvZmlsZQAAeJxjYGA8wQAELAYMDLl5JUVB7k4KEZFRCuwPGBiBEAwSk4sLGHADoKpv1yBqL+viUYcLcKakFicD6Q9ArFIEtBxopAiQLZIOYWuA2EkQtg2IXV5SUAJkB4DYRSFBzkB2CpCtkY7ETkJiJxcUgdT3ANk2uTmlyQh3M/Ck5oUGA2kOIJZhKGYIYnBncAL5H6IkfxEDg8VXBgbmCQixpJkMDNtbGRgkbiHEVBYwMPC3MDBsO48QQ4RJQWJRIliIBYiZ0tIYGD4tZ2DgjWRgEL7AwMAVDQsIHG5TALvNnSEfCNMZchhSgSKeDHkMyQx6QJYRgwGDIYMZAKbWPz9HbOBQAAACHElEQVR4nC3NXW5cRRRF4b1P1b2325iObCISfhQQzIWHdAhMhnEwkUhRLARiJgieSbBMhGN3291VdfbmIVnvSx9/+vkXSZkHjS5bSttpm/gQVSSSdVmVuq6FlBI5vv3mq88efRoRYBExLJK2w3o/vrm8+uPPvyqA7P3rJ0/OTk/DGq1d3+zmZT2suswFlsZ77MsvHu8Ph0ryeDw+fHhe6H5sXWNZlp59WubWj0NmfED2u/3njx9VMlIC0PrBTkmxrMj49fffeh8/Pn9GK0DbckaptUREiZjKsUnKukzH3lzj5n5XyP393URWq05V6JVzFeHw7f62UG30DDRnqHY1s0ShM2X1Q0+GOVWGg5xW091+j4IXL18MmiV6HwN49erlcXf7YL16+nRrVGlUy3JKvWdGBIDKiBJO1IiAVsuklG3DACqCCKYUEKQfvt/et+M0lYuLCw98t90WIQwlmvtKCtaIUpCioT6cmhHo4+7drfsoAgARw5lCmrVlzzHcB49imqm5FBub5SMI4RAhwggxhKhB1mlSQoLSpQQcEp5tnwPIBIIuRYhkmBEMnqzXb/+7XlYnm7NPZPZ0T6eLGQNsjj7YkmVaLt9eVwAx1TdX/6a52WxQ53meqQGAZAFEmFEQ17v71/9cVgBCnJyd3/R29frv1hoZoMIgSQOAGSyV0/rjB+eVFoAyzWEvJ6e1FADSABAkgDCEGIKAUub/ASeFcSL4Hl2bAAAAAElFTkSuQmCC'
+_TAB_CLOSE = 'iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAIAAAAmzuBxAAABCGlDQ1BJQ0MgUHJvZmlsZQAAeJxjYGA8wQAELAYMDLl5JUVB7k4KEZFRCuwPGBiBEAwSk4sLGHADoKpv1yBqL+viUYcLcKakFicD6Q9ArFIEtBxopAiQLZIOYWuA2EkQtg2IXV5SUAJkB4DYRSFBzkB2CpCtkY7ETkJiJxcUgdT3ANk2uTmlyQh3M/Ck5oUGA2kOIJZhKGYIYnBncAL5H6IkfxEDg8VXBgbmCQixpJkMDNtbGRgkbiHEVBYwMPC3MDBsO48QQ4RJQWJRIliIBYiZ0tIYGD4tZ2DgjWRgEL7AwMAVDQsIHG5TALvNnSEfCNMZchhSgSKeDHkMyQx6QJYRgwGDIYMZAKbWPz9HbOBQAAAA8ElEQVR4nG3QyW0CQRBG4arqBaeH5REHJBBbTgiNzJWkiIDzQNO1/D5Y2D74i+Dp8e12Y2YAxEEvzExE4ZHTW+69E5GIiJAkIaLeO4CcsrkhkqjqNE3L5XL+Pr9P98f9oV2Hj2EYhvB4tEnc3d0jIjwWi4W57fd7SaKqACgJX69XACKy2awj4vl8zmazXPL582xmTiwAmLnWOo7jd5CHj+Po4UTkZgIAQGttt9uZGTOXXLabbZJERLVWKaW4++FwUNVa6+VyKaWo6Wq1UtMAxN1FpLXGwqfTydyOxyMC5pZTTvIqZea/x35xkp+D/wLwBQYApv7ci9nFAAAAAElFTkSuQmCC'
+
+
+def tab_controls(image):
+    import cv2, numpy as np, base64
+    # Native tab strip has fixed pixel height; try common DPI scales.
+    pixels = cv2.cvtColor(np.asarray(image.convert('RGB'))[:min(85,image.height)], cv2.COLOR_RGB2GRAY)
+    def hits(encoded, threshold):
+        template = cv2.imdecode(np.frombuffer(base64.b64decode(encoded), np.uint8), 0)
+        result = []
+        for scale in (1., .85, 1.15, 1.25, 1.5):
+            t = cv2.resize(template, None, fx=scale, fy=scale)
+            if t.shape[0] > pixels.shape[0] or t.shape[1] > pixels.shape[1]:
+                continue
+            scores = cv2.matchTemplate(pixels, t, cv2.TM_CCOEFF_NORMED)
+            for _ in range(10):
+                _, score, _, (x,y) = cv2.minMaxLoc(scores)
+                if score < threshold:
+                    break
+                cx, cy = x+t.shape[1]//2, y+t.shape[0]//2
+                result.append((score,cx,cy))
+                scores[max(0,y-8):y+9,max(0,x-10):x+11] = -1
+        return sorted(result, reverse=True)
+    plus = next(((x,y) for _,x,y in hits(_TAB_PLUS,.82) if y >= 25), None)
+    closes = []
+    if plus:
+        for _,x,y in hits(_TAB_CLOSE,.78):
+            if x < plus[0]-8 and abs(y-plus[1]) <= 5 and all(abs(x-a)>15 for a,b in closes):
+                closes.append((x,y))
+    return plus, sorted(closes)
+
+
+def wait_tabs(before, total, stop, messages, launcher=None, log=None):
+    from PIL import ImageGrab
+    from .game_login import template_step, qr_ready
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = user.GetAncestor.restype = user.WindowFromPoint.restype = wintypes.HWND
+    deadline = time.monotonic()+180
+    def check():
+        if stop.is_set() or time.monotonic() >= deadline:
+            raise RuntimeError('已停止或等待超时')
+    def clients():
+        return {h:p for h,p in launch_windows(before,launcher,log).items() if PureWindowsPath(p).stem.lower() == 'mhtab' and TITLE.fullmatch(caption(h).strip())}
+    def capture(h,p):
+        check()
+        if identity(h,True,launcher)!=p or h in before:
+            raise RuntimeError('窗口身份变化')
+        user.BringWindowToTop(wintypes.HWND(h)); user.SetForegroundWindow(wintypes.HWND(h))
+        stop.wait(.15); check()
+        box=bounds(user,wintypes.HWND(h))
+        if not box or user.GetForegroundWindow()!=h:
+            raise RuntimeError('无法前置游戏窗口')
+        return box,ImageGrab.grab(bbox=box,all_screens=True)
+    def click(h,p,box,point):
+        check()
+        if not click_button(user,h,p,lambda x: identity(x,True,launcher) if x not in before else None,box,point):
+            raise RuntimeError('点击安全校验失败')
+    def wait_for(fn):
+        while True:
+            check(); result=fn()
+            if result: return result
+            stop.wait(.3)
+    try:
+        engine=create_engine(); sent=set()
+        def first():
+            found=clients()
+            if found: return next(iter(found.items()))
+            for h,p in launch_windows(before,launcher,log).items():
+                key,candidates=before.candidates.get(h, (('window',h),[(h,p)]))
+                if key[0]!='launcher' or key in sent: continue
+                result=advance_login(h,p,engine,stop,set(),launcher,before,log,launcher_only=True,allow_ocr=False)
+                if result=='登录': sent.add(key)
+                elif result and result.startswith('切换登录窗口:'): before.preferred[key]=int(result.split(':')[1])
+            return None
+        h,p=wait_for(first)
+        messages.put('等待首个下一步页面')
+        wait_for(lambda: template_step(capture(h,p)[1],False))
+        def strip():
+            box,img=capture(h,p); plus,closes=tab_controls(img)
+            return box,plus,closes
+        for n in range(1,total):
+            box,plus,closes=strip()
+            if not plus or len(closes)!=n: raise RuntimeError('无法确认当前 Tab 数量')
+            click(h,p,box,plus)
+            wait_for(lambda: len(strip()[2])==n+1)
+            messages.put(f'已创建 {n+1}/{total} 个 Tab')
+        # Click each distinct tab by its detected close-button anchor, not by guessing active tab.
+        def select(index):
+            box,plus,closes=strip()
+            if len(closes)!=total: raise RuntimeError('Tab 数量变化')
+            x,y=closes[index]; left=closes[index-1][0]+10 if index else 20
+            click(h,p,box,((left+x)//2,y)); stop.wait(.25)
+        for i in range(total):
+            select(i)
+            def next_page():
+                box,img=capture(h,p)
+                if qr_ready(img): return True
+                match=template_step(img,False)
+                if match: click(h,p,box,match[1]); return True
+            wait_for(next_page)
+        for i in range(total):
+            select(i)
+            wait_for(lambda: qr_ready(capture(h,p)[1]))
+            messages.put(f'扫码页 {i+1}/{total}')
+        # Move the original window away from the desktop edge if necessary is deliberately
+        # not automatic: require a safe visible drop point outside the source window.
+        area=wintypes.RECT(); user.SystemParametersInfoW(48,0,ctypes.byref(area),0)
+        for n in range(total,1,-1):
+            box,plus,closes=strip()
+            if len(closes)!=n: raise RuntimeError('拆分前 Tab 数量不符')
+            x,y=closes[-1]; left=closes[-2][0]+10
+            sx,sy=box[0]+(left+x)//2,box[1]+y
+            options=[(box[2]+70,sy+100),(box[0]-70,sy+100),(sx,box[3]+70),(sx,box[1]-70)]
+            dest=next(((a,b) for a,b in options if area.left+10<a<area.right-10 and area.top+10<b<area.bottom-10),None)
+            if not dest: raise RuntimeError('窗口周围没有安全拖出空间，请手动拆分')
+            old=set(clients()); check()
+            child=user.WindowFromPoint(wintypes.POINT(sx,sy))
+            if not child or user.GetAncestor(wintypes.HWND(child),2)!=h or user.GetForegroundWindow()!=h or user.GetAsyncKeyState(1)&0x8000: raise RuntimeError('拖动安全校验失败')
+            if not user.SetCursorPos(sx,sy): raise RuntimeError('鼠标定位失败')
+            stop.wait(.1); check()
+            actual=wintypes.POINT(); user.GetCursorPos(ctypes.byref(actual))
+            if abs(actual.x-sx)>2 or abs(actual.y-sy)>2 or user.GetForegroundWindow()!=h: raise RuntimeError('鼠标位置变化')
+            user.mouse_event(2,0,0,0,0)
+            try:
+                for j in range(1,13):
+                    check(); user.SetCursorPos(round(sx+(dest[0]-sx)*j/12),round(sy+(dest[1]-sy)*j/12)); stop.wait(.035)
+                stop.wait(.15)
+            finally: user.mouse_event(4,0,0,0,0)
+            wait_for(lambda: len(set(clients())-old)==1)
+            messages.put(f'已拆分 {total-n+1}/{total-1}')
+        found=clients()
+        if len(found)!=total: raise RuntimeError('独立窗口数量不符')
+        placed=tile(found) if total>1 else 1
+        messages.put(f'{total} 个扫码页已就绪，已平铺 {placed} 个窗口。')
+    except Exception as exc:
+        logging.exception('Tab launch failed')
+        if log: log.record('快速多开停止',str(exc))
+        messages.put(f'快速多开停止：{exc}，请手动继续。')
