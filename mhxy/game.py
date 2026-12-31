@@ -1039,6 +1039,25 @@ def tab_controls(image):
     return plus, sorted(closes)
 
 
+class _TabClickRejected(RuntimeError):
+    """No mouse button event was sent."""
+
+
+def _tab_click(user, hwnd, path, identify, box, point, action, log):
+    # Keep file I/O out of the interval between validation and mouse down.
+    events, failures = [], []
+    try:
+        sent = click_button(user, hwnd, path, identify, box, point,
+                            diagnostic=failures.append, audit=events.append)
+    finally:
+        if log:
+            context = f"{action}, HWND={hwnd}, box={box}, point={point}"
+            log.record("Tab 点击校验", " | ".join([context] + events))
+    if not sent:
+        reason = failures[-1] if failures else "点击安全校验失败"
+        raise _TabClickRejected(f"{action}：{reason}")
+
+
 def wait_tabs(before, total, stop, messages, launcher=None, log=None):
     from PIL import ImageGrab
     from .game_login import template_step, qr_ready
@@ -1073,10 +1092,11 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
             if log: log.record('前置失败',f'目标={h}, 当前={user.GetForegroundWindow()}, 候选={clients()}')
             raise RuntimeError('无法前置游戏窗口')
         return box,ImageGrab.grab(bbox=box,all_screens=True)
-    def click(h,p,box,point):
+    def click(h, p, box, point, action):
         check()
-        if not click_button(user,h,p,lambda x: identity(x,True,launcher) if x not in before else None,box,point):
-            raise RuntimeError('点击安全校验失败')
+        def identify(target):
+            return identity(target, True, launcher) if target not in before else None
+        _tab_click(user, h, p, identify, box, point, action, log)
     def wait_for(fn):
         while True:
             check(); result=fn()
@@ -1116,11 +1136,11 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
         if total>1:
             box,plus,closes=strip()
             if not plus or len(closes)!=1: raise RuntimeError('无法确认初始 Tab')
-            for _ in range(total-1):
+            for number in range(2, total+1):
                 refresh()
                 current_box=bounds(user,wintypes.HWND(h))
                 if current_box!=box: raise RuntimeError('连点期间窗口位置变化')
-                click(h,p,box,plus); stop.wait(.25)
+                click(h, p, box, plus, f"新建 Tab {number}/{total}"); stop.wait(.25)
             wait_for(lambda: len(strip()[2])==total)
             messages.put(f'已创建 {total}/{total} 个 Tab')
         for i in range(total):
@@ -1130,7 +1150,7 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
                 box,img=capture(h,p)
                 match=template_step(img,False)
                 if match:
-                    click(h,p,box,match[1]); return True
+                    click(h, p, box, match[1], f"下一步 {i+1}/{total}"); return True
             for attempt in range(3):
                 wait_for(next_page)
                 stop.wait(.3); check()
