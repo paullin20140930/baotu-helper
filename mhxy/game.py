@@ -1048,7 +1048,8 @@ def _tab_click(user, hwnd, path, identify, box, point, action, log):
     events, failures = [], []
     try:
         sent = click_button(user, hwnd, path, identify, box, point,
-                            diagnostic=failures.append, audit=events.append)
+                            diagnostic=failures.append, audit=events.append,
+                            cursor_tolerance=(8, 6) if action.startswith("下一步 ") else (2, 2))
     finally:
         if log:
             context = f"{action}, HWND={hwnd}, box={box}, point={point}"

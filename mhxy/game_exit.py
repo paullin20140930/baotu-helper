@@ -184,7 +184,7 @@ def _inside_exit_button(tip, point):
 
 
 def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None, on_position=None,
-                 missed_cursor=None):
+                 missed_cursor=None, cursor_tolerance=(2, 2)):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
     target = x, y
@@ -281,7 +281,9 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     if not user.GetCursorPos(ctypes.byref(actual)):
         return fail("GetCursorPos 失败")
     if audit: audit(f"鼠标实际坐标={(actual.x,actual.y)}")
-    if abs(actual.x-x) > 2 or abs(actual.y-y) > 2:
+    tx, ty = (2, 2) if exit_click else cursor_tolerance
+    if audit: audit(f"鼠标偏差=({actual.x-x}, {actual.y-y}), 允许偏差=({tx}, {ty})")
+    if abs(actual.x-x) > tx or abs(actual.y-y) > ty:
         return fail(f"鼠标坐标不匹配：({actual.x}, {actual.y})")
     actual_child = user.WindowFromPoint(wintypes.POINT(actual.x, actual.y))
     actual_root = user.GetAncestor(wintypes.HWND(actual_child), 2) if actual_child else None
