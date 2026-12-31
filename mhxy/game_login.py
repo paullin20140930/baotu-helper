@@ -16,14 +16,18 @@ def launcher_button(image, engine):
     return launcher_step(image, engine)[1]
 
 
-def launcher_step(image, engine):
+def launcher_step(image, engine, narrow=True):
     w, h = image.size
     x, y = int(.62*w), int(.70*h)
-    corner = image.crop((x, y, w, h))
+    right, bottom = w, h
+    if narrow:
+        x, y = int(w * 800 / 1350), int(h * 530 / 800)
+        right, bottom = int(w * 1200 / 1350), int(h * 730 / 800)
+    corner = image.crop((x, y, right, bottom))
     rows = engine(corner.resize((corner.width*3, corner.height*3)))[0] or []
     for _, text, _ in rows:
         text = "".join(text.split())
-        if any(t in text for t in ("下载", "更新中", "正在更新", "修复", "%", "％")):
+        if any(t in text for t in ("下载", "更新中", "正在更新", "修复")) or (text.rstrip("%％").isdigit() and text.endswith(("%", "％"))):
             return "下载或更新中，等待登录按钮", None
     hsv = cv2.cvtColor(np.asarray(corner), cv2.COLOR_RGB2HSV)
     green = cv2.inRange(hsv, (30, 80, 35), (85, 255, 255))
@@ -41,6 +45,8 @@ def launcher_step(image, engine):
         scale = 32 / (h * ratio)
         small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         strokes = cv2.GaussianBlur((small > 185).astype(np.float32), (3, 3), .8)
+        if min(strokes.shape) < 32:
+            continue
         scores = cv2.matchTemplate(strokes, _LOGIN, cv2.TM_CCOEFF_NORMED)
         _, score, _, (a, b) = cv2.minMaxLoc(scores)
         if score > best:
@@ -48,7 +54,11 @@ def launcher_step(image, engine):
             if patch.mean() > 75:
                 best = score
                 point = x + round((a+16)/scale), y + round((b+16)/scale)
-    return ("登录", point) if point else ("等待启动器", None)
+    if point:
+        return "登录", point
+    if narrow:
+        return launcher_step(image, engine, narrow=False)
+    return "等待启动器", None
 
 
 def login_step(image, launcher, engine):

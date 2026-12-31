@@ -215,6 +215,16 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
             log.record(f"PID {pid} OCR", repr([(str(t), round(float(c), 3)) for _, t, c in rows]))
         return result
     step, point = login_step(image, launcher, traced_engine)
+    if log and launcher_only and point is None and step == "等待启动器" and log.path:
+        try:
+            folder = log.path.parent / "login_debug"
+            folder.mkdir(exist_ok=True)
+            roi = (int(image.width*800/1350), int(image.height*530/800), int(image.width*1200/1350), int(image.height*730/800))
+            dest = folder / f"{pid}_{hwnd}.png"
+            image.crop(roi).save(dest)
+            log.record(f"PID {pid} 截图", str(dest))
+        except OSError:
+            logging.exception("Cannot save login ROI")
     if log and launcher_only:
         log.record(f"PID {pid} 识别", f"HWND={hwnd}, title={title!r}, box={box}, foreground={user.GetForegroundWindow()}, step={step}, point={point}, elapsed={time.monotonic()-started:.2f}s")
     if not launcher_only and dual and step == "等待启动器" and TITLE.fullmatch(title):
@@ -255,12 +265,12 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
             if user.GetForegroundWindow() != hwnd:
                 diagnostic("重试：无法恢复前台焦点")
                 continue
-            if step != "登录":
+            if step not in ("登录", "下一步"):
                 fresh = ImageGrab.grab(bbox=screen_patch, all_screens=True)
                 if ImageChops.difference(image.crop(patch), fresh).getbbox():
                     diagnostic("按钮区域已变化，需要重新识别")
                     break
-            else:
+            elif step == "登录":
                 child = user.WindowFromPoint(wintypes.POINT(box[0] + x, box[1] + y))
                 root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
                 if root and root != hwnd and window_pid(root) == pid:
@@ -346,6 +356,8 @@ def launch_windows(before, launcher, log=None):
             key = ("launcher", window_pid(root) if root != hwnd else pid)
         else:
             key = ("window", root)
+        if key[0] == "launcher" and (width < 800 or height < 500):
+            continue
         rank = (width * height, hwnd == root, -hwnd)
         groups.setdefault(key, []).append((rank, hwnd, path))
     if isinstance(before, ExistingWindows):
@@ -384,10 +396,11 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 visible.update(candidates)
             ready = {h: p for h, p in ready.items() if visible.get(h) == p}
             reason = "等待游戏打开" if new else "未发现可操作的新窗口，请查看启动日志"
-            if phase == 1 and len(login_sent) >= total:
+            client_count = sum(1 for h in new if groups.get(h, (("window", h), []))[0][0] == "window" and PureWindowsPath(new[h]).stem.lower() == "mhtab")
+            if phase == 1 and (len(login_sent) >= total or client_count >= total):
                 phase = 2
                 if log:
-                    log.record("阶段", f"登录点击已发送 {len(login_sent)}/{total}，开始处理客户端")
+                    log.record("阶段", f"登录点击 {len(login_sent)}/{total}，新客户端 {client_count}/{total}，开始处理客户端")
             for representative, path in new.items():
                 if stop.is_set():
                     return
