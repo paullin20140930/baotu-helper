@@ -46,21 +46,42 @@ def bounds(user, handle):
         return rect.left, rect.top, rect.right, rect.bottom
 
 
-def click_button(user, hwnd, client, identity, box, point):
-    """Use physical screen coordinates throughout, including on secondary screens."""
+def click_button(user, hwnd, client, identity, box, point, diagnostic=None):
+    """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
-    def still_target():
-        child = user.WindowFromPoint(wintypes.POINT(x, y))
-        return (child and user.GetAncestor(wintypes.HWND(child), 2) == hwnd
-                and user.GetForegroundWindow() == hwnd and identity(hwnd) == client
-                and bounds(user, wintypes.HWND(hwnd)) == box)
-    if not still_target() or not user.SetCursorPos(x, y):
+    def fail(reason):
+        if diagnostic:
+            diagnostic(f"{reason}；坐标 ({x}, {y})")
         return False
+    def check():
+        if identity(hwnd) != client:
+            return "窗口身份变化"
+        if bounds(user, wintypes.HWND(hwnd)) != box:
+            return "窗口位置变化"
+        foreground = user.GetForegroundWindow()
+        if foreground != hwnd:
+            return f"前台窗口不匹配：{foreground}，目标 {hwnd}"
+        child = user.WindowFromPoint(wintypes.POINT(x, y))
+        root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
+        if root != hwnd:
+            return f"点击位置窗口不匹配：child={child}, root={root}, target={hwnd}"
+        return None
+    reason = check()
+    if reason:
+        return fail(reason)
+    if not user.SetCursorPos(x, y):
+        return fail("SetCursorPos 失败")
     time.sleep(.09)
     actual = wintypes.POINT()
-    if (not user.GetCursorPos(ctypes.byref(actual)) or (actual.x, actual.y) != (x, y)
-            or user.GetAsyncKeyState(1) & 0x8000 or not still_target()):
-        return False
+    if not user.GetCursorPos(ctypes.byref(actual)):
+        return fail("GetCursorPos 失败")
+    if (actual.x, actual.y) != (x, y):
+        return fail(f"鼠标坐标不匹配：({actual.x}, {actual.y})")
+    if user.GetAsyncKeyState(1) & 0x8000:
+        return fail("鼠标左键已按下")
+    reason = check()
+    if reason:
+        return fail(reason)
     user.mouse_event(0x0002, 0, 0, 0, 0)
     try:
         time.sleep(.055)

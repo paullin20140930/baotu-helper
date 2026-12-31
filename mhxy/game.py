@@ -163,8 +163,8 @@ def request_close(targets, client):
     return sent
 
 
-def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()):
-    from PIL import ImageGrab
+def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=(), log=None):
+    from PIL import ImageGrab, ImageChops
     from .game_login import login_step
 
     user = ctypes.windll.user32
@@ -202,6 +202,8 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
         if not stop.is_set() and target not in before and window_pid(target) == pid and caption(target).strip() == title:
             return identity(target, launching=True, launcher=target_path)
 
+    if user.GetForegroundWindow() != hwnd:
+        return "无法前置，请点一下新窗口"
     image = ImageGrab.grab(bbox=box, all_screens=True)
     step, point = login_step(image, launcher, engine)
     if dual and step == "等待启动器" and TITLE.fullmatch(title):
@@ -210,16 +212,40 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
         step, point = login_step(image, True, engine)
     if current(hwnd) != path:
         return "识别期间窗口身份变化"
-    if user.GetForegroundWindow() != hwnd:
-        return "识别期间窗口失去焦点"
     if bounds(user, handle) != box:
         return "识别期间窗口位置变化"
     if point and (hwnd, path, step) not in clicked:
-        if step == "登录":
-            prepare_return_window(user, hwnd, getattr(before, "assistant", None))
-        if click_button(user, hwnd, path, current, box, point):
-            return step
+        x, y = point
+        patch = (max(0, x-15), max(0, y-8), min(image.width, x+15), min(image.height, y+8))
+        screen_patch = tuple(v + box[i % 2] for i, v in enumerate(patch))
+        label = f"{hwnd} {PureWindowsPath(path).name}"
+        def diagnostic(detail):
+            if log:
+                log.record(label + " 点击", detail)
+        for attempt in range(3):
+            if stop.is_set() or current(hwnd) != path or bounds(user, handle) != box:
+                break
+            if user.GetForegroundWindow() != hwnd:
+                user.BringWindowToTop(handle)
+                user.SetForegroundWindow(handle)
+                if stop.wait(.15):
+                    break
+            if user.GetForegroundWindow() != hwnd:
+                diagnostic("重试：无法恢复前台焦点")
+                continue
+            fresh = ImageGrab.grab(bbox=screen_patch, all_screens=True)
+            if ImageChops.difference(image.crop(patch), fresh).getbbox():
+                diagnostic("按钮区域已变化，需要重新识别")
+                break
+            if step == "登录":
+                prepare_return_window(user, hwnd, getattr(before, "assistant", None))
+            if click_button(user, hwnd, path, current, box, point, diagnostic=diagnostic):
+                return step
+            if stop.wait(.15):
+                break
         return f"已定位「{step}」，点击未完成，请保持窗口在前台"
+    if user.GetForegroundWindow() != hwnd:
+        return "识别期间窗口失去焦点"
     if point:
         return "等待页面切换"
     if step == "等待启动器":
@@ -297,8 +323,8 @@ def launch_windows(before, launcher, log=None):
         for key, candidates in groups.items():
             ordered = sorted(candidates, reverse=True)
             preferred = before.preferred.get(key)
-            ordered.sort(key=lambda item: item[1] != preferred)
-            _, hwnd, path = ordered[0]
+            chosen = next((item for item in ordered if item[1] == preferred), ordered[0])
+            _, hwnd, path = chosen
             selected[hwnd] = path
             before.candidates[hwnd] = (key, [(h, p) for _, h, p in ordered])
     if log:
@@ -313,6 +339,8 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
     ready, clicked = {}, set()
     login_sent = set()
     failures = {}
+    cooldown = {}
+    locked = {}
     deadline = time.monotonic() + 180
     try:
         engine = create_engine()
@@ -330,19 +358,26 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 key, candidates = groups.get(representative, (("window", representative), [(representative, path)]))
                 if any(h in ready for h, _ in candidates):
                     continue
-                # Try the largest surfaces first; rotate after unsuccessful recognition.
-                index = failures.get(key, 0) % len(candidates)
-                h, p = candidates[index]
+                if time.monotonic() < cooldown.get(key, 0):
+                    continue
+                # Keep one surface per instance until actual recognition fails.
+                h, p = representative, path
+                if key in locked and locked[key] not in dict(candidates):
+                    locked.pop(key, None)
+                if key in locked:
+                    h = locked[key]
+                    p = dict(candidates)[h]
                 guard = set(clicked)
                 if key in login_sent or len(login_sent) >= total:
                     guard.add((h, p, "登录"))
-                result = advance_login(h, p, engine, stop, guard, launcher, before)
+                result = advance_login(h, p, engine, stop, guard, launcher, before, log)
                 if log:
                     log.record(f"{h} {PureWindowsPath(p).name}", result or "窗口已变化")
                 if result in ("扫码就绪", "登录", "下一步", "扫码登录"):
                     if isinstance(before, ExistingWindows):
                         before.preferred[key] = h
                     failures[key] = 0
+                    locked[key] = h
                     if result == "扫码就绪":
                         ready[h] = p
                     else:
@@ -351,7 +386,22 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                             login_sent.add(key)
                         reason = f"已点击「{result}」"
                 else:
-                    failures[key] = failures.get(key, 0) + 1
+                    if result and result.startswith("已定位「"):
+                        locked[key] = h
+                        failures[key] = 0
+                        if isinstance(before, ExistingWindows):
+                            before.preferred[key] = h
+                    elif result == "未识别到启动器登录按钮":
+                        failures[key] = failures.get(key, 0) + 1
+                        if failures[key] >= 2 and len(candidates) > 1:
+                            locked.pop(key, None)
+                            index = next(i for i, (candidate, _) in enumerate(candidates) if candidate == h)
+                            if isinstance(before, ExistingWindows):
+                                before.preferred[key] = candidates[(index + 1) % len(candidates)][0]
+                            failures[key] = 0
+                    elif result == "下载或更新中，等待登录按钮":
+                        failures[key] = 0
+                        cooldown[key] = time.monotonic() + 2
                     if result:
                         reason = result
                 if len(ready) >= total:
