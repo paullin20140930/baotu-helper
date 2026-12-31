@@ -183,7 +183,8 @@ def _inside_exit_button(tip, point):
             and abs(tip[1] - point[1]) <= 5)
 
 
-def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None, on_position=None):
+def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None, on_position=None,
+                 original_patch=None, missed_cursor=None):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
     target = x, y
@@ -232,21 +233,46 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         from PIL import ImageGrab
 
         def measure():
-            reason = check()
-            if reason:
-                return None, reason
-            tip = exit_cursor_tip(ImageGrab.grab(bbox=box, all_screens=True), point)
-            cursor = wintypes.POINT()
-            if not user.GetCursorPos(ctypes.byref(cursor)) or abs(cursor.x-x) > 2 or abs(cursor.y-y) > 2:
-                return None, "测量光标时系统鼠标已移动"
-            if audit:
-                audit(f"游戏光标={tip}, 目标={point}, 安全区=左右16上下5")
-            return tip, None
+            for sample in range(3):
+                if sample:
+                    time.sleep(.15)
+                reason = check()
+                if reason:
+                    return None, reason
+                image = ImageGrab.grab(bbox=box, all_screens=True)
+                tip = exit_cursor_tip(image, point)
+                cursor = wintypes.POINT()
+                if (not user.GetCursorPos(ctypes.byref(cursor))
+                        or abs(cursor.x-x) > 2 or abs(cursor.y-y) > 2):
+                    return None, "测量光标时系统鼠标已移动"
+                if audit:
+                    audit(f"采样 {sample+1}/3 游戏光标={tip}, 目标={point}, 安全区=左右16上下5")
+                if tip is not None:
+                    return tip, None
+            if missed_cursor:
+                u, v = point
+                missed_cursor(image.crop((u-64, v-64, u+96, v+96)))
+            return None, None
 
         tip, reason = measure()
-        if reason or tip is None:
-            return fail(reason or "无法识别游戏光标")
-        if correction is None and not _inside_exit_button(tip, point):
+        if reason:
+            return fail(reason)
+        fallback = tip is None and correction is None and original_patch is not None
+        if fallback:
+            # Only the first, uncompensated move can use the legacy click.
+            # Match all three templates again, then re-read the button pixels.
+            u, v = point
+            image = ImageGrab.grab(bbox=box, all_screens=True)
+            if exit_template_point(image) != point:
+                return fail("光标缺失，退出弹窗模板复核失败")
+            patch = ImageGrab.grab(bbox=(x-15, y-5, x+15, y+5), all_screens=True)
+            if patch.convert("RGB").tobytes() != original_patch.tobytes():
+                return fail("光标缺失，退出按钮像素已变化")
+            if audit:
+                audit("三次未识别光标，弹窗和按钮像素复核通过，仅按原中心点击一次")
+        elif tip is None:
+            return fail("无法识别游戏光标")
+        elif correction is None and not _inside_exit_button(tip, point):
             dx, dy = point[0] - tip[0], point[1] - tip[1]
             if max(abs(dx), abs(dy)) > 48:
                 return fail("游戏光标偏差过大")
@@ -260,7 +286,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
             tip, reason = measure()
             if reason:
                 return fail(reason)
-        if not _inside_exit_button(tip, point):
+        if not fallback and not _inside_exit_button(tip, point):
             return fail("无法确认游戏光标位于退出按钮安全区")
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
@@ -383,13 +409,18 @@ def confirm(hwnd, client, identity, engine, debug=None):
                 report("停止", "游戏光标偏差过大")
                 return False
         click_events = []
+        missed = []
         try:
             clicked = click_button(user, hwnd, client, identity, box, point,
                                    diagnostic=logging.warning,
                                    audit=click_events.append, exit_click=True, correction=correction,
-                                   on_position=positions.append)
+                                   on_position=positions.append,
+                                   original_patch=original if not clicks else None,
+                                   missed_cursor=missed.append)
         finally:
             # Buffer while checking/clicking so filesystem I/O cannot delay those checks.
+            for crop in missed:
+                capture(f"attempt{attempt}_cursor_missing", crop)
             for event in click_events:
                 report("点击校验", f"第 {clicks+1} 次：{event}")
         if not clicked:

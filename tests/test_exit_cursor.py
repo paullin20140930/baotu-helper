@@ -107,3 +107,62 @@ class ExitCursorTests(unittest.TestCase):
             self.assertEqual(clicked, bool(tip))
             user.SetCursorPos.assert_called_once_with(100, 100)
             self.assertEqual(user.mouse_event.call_count, 2 if tip else 0)
+
+    @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
+    @patch.object(exit_ui.time, "sleep")
+    @patch("PIL.ImageGrab.grab")
+    @patch.object(exit_ui, "exit_template_point")
+    def test_missing_cursor_fallback(self, template, grab, sleep, bounds):
+        point = (100, 100)
+        patch_image = Image.new("RGB", (30, 10))
+        for case in ("late", "missing", "changed", "gone", "corrected", "retry"):
+            with self.subTest(case=case):
+                user = Mock()
+                user.WindowFromPoint.return_value = 44
+                user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
+                user.GetAsyncKeyState.return_value = 0
+
+                def cursor(ptr):
+                    ptr._obj.x, ptr._obj.y = user.SetCursorPos.call_args.args
+                    return True
+
+                user.GetCursorPos.side_effect = cursor
+                template.return_value = None if case == "gone" else point
+                samples = [frame()] * 3
+                if case == "late":
+                    samples[1] = frame(point)
+                if case == "corrected":
+                    samples.insert(0, frame((92, 134)))
+                current = Image.new("RGB", (30, 10), "red") if case == "changed" else patch_image
+                grab.side_effect = samples + [frame(), current]
+                missed = []
+                clicked = exit_ui.click_button(
+                    user, 22, "game", lambda h: "game", bounds.return_value, point,
+                    exit_click=True, original_patch=patch_image, missed_cursor=missed.append,
+                    correction=(0, 0) if case == "retry" else None)
+                self.assertEqual(clicked, case in ("late", "missing"))
+                self.assertEqual(user.mouse_event.call_count, 2 if clicked else 0)
+                self.assertEqual(len(missed), 0 if case == "late" else 1)
+
+    @patch.object(exit_ui.ctypes, "windll", create=True)
+    @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
+    @patch.object(exit_ui.time, "sleep")
+    @patch("PIL.ImageGrab.grab")
+    @patch.object(exit_ui, "exit_template_point", return_value=(100, 100))
+    def test_missing_cursor_never_repeats_legacy_click(self, template, grab, sleep, bounds, dll):
+        user = dll.user32
+        user.WindowFromPoint.return_value = 44
+        user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
+        user.GetAsyncKeyState.return_value = 0
+        user.IsIconic.return_value = False
+
+        def cursor(ptr):
+            ptr._obj.x = ptr._obj.y = 100
+            return True
+
+        user.GetCursorPos.side_effect = cursor
+        grab.side_effect = lambda bbox, all_screens: frame().crop(bbox)
+        debug = Mock()
+        self.assertFalse(exit_ui.confirm(22, "game", lambda h: "game", None, debug))
+        self.assertEqual(user.mouse_event.call_count, 2)
+        self.assertTrue(any("cursor_missing" in c.args[1] for c in debug.snapshot.call_args_list))
