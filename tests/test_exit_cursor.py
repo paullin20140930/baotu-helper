@@ -48,7 +48,7 @@ class ExitCursorTests(unittest.TestCase):
             self.assertFalse(exit_ui._inside_exit_button(tip, center))
 
     def test_retry_requires_visual_confirmation(self):
-        for aligned in (True, False, None):
+        for aligned in (True, False):
             with self.subTest(aligned=aligned):
                 self.check_retry(aligned)
 
@@ -73,83 +73,23 @@ class ExitCursorTests(unittest.TestCase):
         missed = frame((92, 134))
         patch_image = Image.new("RGB", (30, 10))
         template.side_effect = [point, point, point, None]
-        grab.side_effect = [frame(), patch_image, missed,
-                            missed if aligned is None else frame(point),
-                            frame(point), frame(point), frame(point).crop((85, 95, 115, 105)),
+        grab.side_effect = [frame(), patch_image, missed, missed, patch_image,
                             frame((89, 100)) if aligned else missed, frame()]
-        self.assertEqual(exit_ui.confirm(22, "game", lambda h: "game", None, Mock()), bool(aligned))
-        self.assertEqual(user.mouse_event.call_count, 4 if aligned else (0 if aligned is None else 2))
+        self.assertEqual(exit_ui.confirm(22, "game", lambda h: "game", None, Mock()), aligned)
+        self.assertEqual(user.mouse_event.call_count, 4 if aligned else 2)
         moves = [call[0] for call in user.SetCursorPos.call_args_list]
         self.assertEqual(moves[0], point)
-        self.assertEqual(len(moves), 2 if aligned is None else 3)
+        self.assertEqual(len(moves), 2)
         x, y = moves[1]
         self.assertLessEqual(abs(x-108), 2)
         self.assertLessEqual(abs(y-66), 2)
-
-    @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
-    @patch.object(exit_ui.time, "sleep")
-    @patch("PIL.ImageGrab.grab")
-    def test_first_click_needs_visible_tip(self, grab, sleep, bounds):
-        for tip in (None, (100, 100)):
-            user = Mock()
-            user.WindowFromPoint.return_value = 44
-            user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
-            user.GetAsyncKeyState.return_value = 0
-
-            def cursor(ptr):
-                ptr._obj.x = ptr._obj.y = 100
-                return True
-
-            user.GetCursorPos.side_effect = cursor
-            grab.return_value = frame(tip) if tip else frame()
-            clicked = exit_ui.click_button(user, 22, "game", lambda h: "game",
-                                           bounds.return_value, (100, 100), exit_click=True)
-            self.assertEqual(clicked, bool(tip))
-            user.SetCursorPos.assert_called_once_with(100, 100)
-            self.assertEqual(user.mouse_event.call_count, 2 if tip else 0)
-
-    @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
-    @patch.object(exit_ui.time, "sleep")
-    @patch("PIL.ImageGrab.grab")
-    @patch.object(exit_ui, "exit_template_point")
-    def test_missing_cursor_fallback(self, template, grab, sleep, bounds):
-        point = (100, 100)
-        patch_image = Image.new("RGB", (30, 10))
-        for case in ("late", "missing", "changed", "gone", "corrected", "retry"):
-            with self.subTest(case=case):
-                user = Mock()
-                user.WindowFromPoint.return_value = 44
-                user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
-                user.GetAsyncKeyState.return_value = 0
-
-                def cursor(ptr):
-                    ptr._obj.x, ptr._obj.y = user.SetCursorPos.call_args.args
-                    return True
-
-                user.GetCursorPos.side_effect = cursor
-                template.return_value = None if case == "gone" else point
-                samples = [frame()] * 3
-                if case == "late":
-                    samples[1] = frame(point)
-                if case == "corrected":
-                    samples.insert(0, frame((92, 134)))
-                current = Image.new("RGB", (30, 10), "red") if case == "changed" else patch_image
-                grab.side_effect = samples + [frame(), current]
-                missed = []
-                clicked = exit_ui.click_button(
-                    user, 22, "game", lambda h: "game", bounds.return_value, point,
-                    exit_click=True, original_patch=patch_image, missed_cursor=missed.append,
-                    correction=(0, 0) if case == "retry" else None)
-                self.assertEqual(clicked, case in ("late", "missing"))
-                self.assertEqual(user.mouse_event.call_count, 2 if clicked else 0)
-                self.assertEqual(len(missed), 0 if case == "late" else 1)
 
     @patch.object(exit_ui.ctypes, "windll", create=True)
     @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
     @patch.object(exit_ui.time, "sleep")
     @patch("PIL.ImageGrab.grab")
     @patch.object(exit_ui, "exit_template_point", return_value=(100, 100))
-    def test_missing_cursor_never_repeats_legacy_click(self, template, grab, sleep, bounds, dll):
+    def test_first_click_precedes_cursor_check(self, template, grab, sleep, bounds, dll):
         user = dll.user32
         user.WindowFromPoint.return_value = 44
         user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
@@ -161,8 +101,19 @@ class ExitCursorTests(unittest.TestCase):
             return True
 
         user.GetCursorPos.side_effect = cursor
-        grab.side_effect = lambda bbox, all_screens: frame().crop(bbox)
-        debug = Mock()
-        self.assertFalse(exit_ui.confirm(22, "game", lambda h: "game", None, debug))
-        self.assertEqual(user.mouse_event.call_count, 2)
-        self.assertTrue(any("cursor_missing" in c.args[1] for c in debug.snapshot.call_args_list))
+        # Win7 log 13:03:25: a tip 23 px left and 66 px down used to
+        # prevent even the initial click. It must still block unsafe retries.
+        for tip in ((77, 166), None):
+            with self.subTest(tip=tip):
+                user.reset_mock()
+                image = frame(tip) if tip else frame()
+                grab.side_effect = lambda bbox, all_screens: image.crop(bbox)
+                debug = Mock()
+                with patch.object(exit_ui, "exit_cursor_tip", wraps=exit_ui.exit_cursor_tip) as detect:
+                    user.mouse_event.side_effect = lambda *args: detect.assert_not_called()
+                    self.assertFalse(exit_ui.confirm(22, "game", lambda h: "game", None, debug))
+                    detect.assert_called_once()
+                user.SetCursorPos.assert_called_once_with(100, 100)
+                self.assertEqual([c.args[0] for c in user.mouse_event.call_args_list], [2, 4])
+                if tip:
+                    self.assertTrue(any("偏差过大" in c.args[1] for c in debug.record.call_args_list))

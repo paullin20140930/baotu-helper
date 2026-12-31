@@ -184,7 +184,7 @@ def _inside_exit_button(tip, point):
 
 
 def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None, on_position=None,
-                 original_patch=None, missed_cursor=None):
+                 missed_cursor=None):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
     target = x, y
@@ -229,7 +229,8 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     if not user.SetCursorPos(x, y):
         return fail("SetCursorPos 失败")
     time.sleep(.2 if exit_click else .09)
-    if exit_click:
+    # Only a verified retry needs a game cursor measurement.
+    if correction is not None:
         from PIL import ImageGrab
 
         def measure():
@@ -257,36 +258,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         tip, reason = measure()
         if reason:
             return fail(reason)
-        fallback = tip is None and correction is None and original_patch is not None
-        if fallback:
-            # Only the first, uncompensated move can use the legacy click.
-            # Match all three templates again, then re-read the button pixels.
-            u, v = point
-            image = ImageGrab.grab(bbox=box, all_screens=True)
-            if exit_template_point(image) != point:
-                return fail("光标缺失，退出弹窗模板复核失败")
-            patch = ImageGrab.grab(bbox=(x-15, y-5, x+15, y+5), all_screens=True)
-            if patch.convert("RGB").tobytes() != original_patch.tobytes():
-                return fail("光标缺失，退出按钮像素已变化")
-            if audit:
-                audit("三次未识别光标，弹窗和按钮像素复核通过，仅按原中心点击一次")
-        elif tip is None:
-            return fail("无法识别游戏光标")
-        elif correction is None and not _inside_exit_button(tip, point):
-            dx, dy = point[0] - tip[0], point[1] - tip[1]
-            if max(abs(dx), abs(dy)) > 48:
-                return fail("游戏光标偏差过大")
-            x, y = target[0] + dx, target[1] + dy
-            if audit:
-                audit(f"首次点击前光标补偿={(dx, dy)}, screen={(x, y)}")
-            reason = check()
-            if reason or not user.SetCursorPos(x, y):
-                return fail(reason or "光标校正失败")
-            time.sleep(.2)
-            tip, reason = measure()
-            if reason:
-                return fail(reason)
-        if not fallback and not _inside_exit_button(tip, point):
+        if not _inside_exit_button(tip, point):
             return fail("无法确认游戏光标位于退出按钮安全区")
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
@@ -395,7 +367,11 @@ def confirm(hwnd, client, identity, engine, debug=None):
         if clicks:
             tip = exit_cursor_tip(image, point)
             cursor = wintypes.POINT()
-            if tip is None or not user.GetCursorPos(ctypes.byref(cursor)):
+            if tip is None:
+                capture(f"attempt{attempt}_cursor_missing", image.crop((x-64, y-64, x+96, y+96)))
+                report("停止", "重试前无法识别游戏光标")
+                return False
+            if not user.GetCursorPos(ctypes.byref(cursor)):
                 report("停止", "无法确认游戏光标和系统鼠标位置")
                 return False
             # Measure against the actual OS position, including any previous correction.
@@ -415,7 +391,6 @@ def confirm(hwnd, client, identity, engine, debug=None):
                                    diagnostic=logging.warning,
                                    audit=click_events.append, exit_click=True, correction=correction,
                                    on_position=positions.append,
-                                   original_patch=original if not clicks else None,
                                    missed_cursor=missed.append)
         finally:
             # Buffer while checking/clicking so filesystem I/O cannot delay those checks.
