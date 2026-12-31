@@ -249,7 +249,7 @@ class GearPage:
         name = ttk.Entry(row, width=24)
         name.pack(side="left")
         name.insert(0, item["name"])
-        ttk.Label(form, text="常驻属性，每行一条，如 伤害+9[+24]、敏捷-2、速度+1.5").pack(anchor="w")
+        ttk.Label(form, text="常驻属性（可同一行输入多项，如 速度 +1.5 气血 +10）").pack(anchor="w")
         stats = tk.Text(form, width=48, height=10)
         stats.pack(fill="both", expand=True)
         stats.insert("end", item["stats"])

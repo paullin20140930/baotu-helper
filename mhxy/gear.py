@@ -222,17 +222,23 @@ def reconcile(first, second):
     return result
 
 
+def terms(stats):
+    for number, raw in enumerate(stats.splitlines(), 1):
+        line = clean(raw)
+        pos = 0
+        while pos < len(line):
+            m = TOKEN.match(line, pos)
+            if not m:
+                raise ValueError(f"第 {number} 行，请检查此处的属性格式：{line[pos:]}")
+            attr, value, bonus, unit = m.groups()
+            yield attr + unit, m.group(), Decimal(value) + Decimal(bonus or 0)
+            pos = m.end()
+
+
 def values(stats):
     result = Counter()
-    for line in stats.splitlines():
-        line = clean(line)
-        if not line:
-            continue
-        m = TOKEN.fullmatch(line)
-        if not m:
-            raise ValueError("请检查属性格式或移到备注：" + line)
-        attr, value, bonus, unit = m.groups()
-        result[attr + unit] += Decimal(value) + Decimal(bonus or 0)
+    for attr, _, amount in terms(stats):
+        result[attr] += amount
     return result
 
 

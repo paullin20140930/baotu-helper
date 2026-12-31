@@ -69,6 +69,15 @@ class GearTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 values(invalid)
 
+    def test_multiple_stats_per_line(self):
+        stats = "速度  +1.5 气血 +10\n气血+15法防 +2  伤害+9[+24] 力量 -1"
+        self.db.save(self.role, BASE, item("项链", stats))
+        totals = compare(self.db.load(self.role))[BASE][2]
+        self.assertEqual(totals, {"速度": Decimal("1.5"), "气血": 25, "法术防御": 2,
+                                  "伤害": 33, "力量": -1})
+        with self.assertRaisesRegex(ValueError, "第 2 行.*气血"):
+            values("速度+1.5\n力量+1 气血10")
+
     def test_repeated_bonuses(self):
         ring = parse(["枫华戒", "伤害+12", "伤害+9[+24]", "物理暴击等级+6", "6[+24]",
                       "物理暴击等级+7[+24]", "速度+4", "【套装效果】", "速度+14（已生效）"])
