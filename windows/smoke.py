@@ -2,6 +2,7 @@
 """Run from the extracted MHXY directory with its bundled python.exe."""
 
 import os
+import json
 import subprocess
 import wave
 import winsound
@@ -24,6 +25,11 @@ from mhxy import update
 
 
 # Desktop page tests
+
+# Isolate preferences from the runner account. Keep the directory alive
+# until all smoke tests have finished.
+smoke_profile = tempfile.TemporaryDirectory(prefix="mhxy-smoke-profile-")
+os.environ["APPDATA"] = smoke_profile.name
 
 with wave.open("mhxy/alert.wav", "rb") as sound:
     assert sound.getnframes() > 0 and sound.getsampwidth() == 2
@@ -297,6 +303,13 @@ try:
         encoding="ascii"
     )
 
+    # Seed a non-home page to verify persistence across the installer restart.
+    state_file = Path(smoke_profile.name) / "MHXY/ui_state.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps({"schema_version": 1,
+                                      "values": {"active_page": "hotkeys"}}),
+                          encoding="utf8")
+
     entry = work / "MHXY/app.pyw"
 
     probe = textwrap.dedent("""
@@ -320,7 +333,7 @@ try:
                 hwnd = getattr(hot, "hwnd", None)
 
                 # Keep the application alive while its cleanup thread waits for the installer.
-                if admin and page == "首页" and mode == "on" and update_work and not Path(update_work).exists():
+                if admin and page == "快捷键" and mode == "on" and update_work and not Path(update_work).exists():
                     app.close()
                     (base / "restart-ok").touch()
                     return
@@ -350,6 +363,11 @@ try:
     """).strip()
 
     source = entry.read_text(encoding="utf8")
+    # Set the profile explicitly in the restarted process, including runas.
+    startup = "    app = Assistant(root)"
+    assert source.count(startup) == 1
+    source = source.replace(startup,
+        "    os.environ[\"APPDATA\"] = " + repr(smoke_profile.name) + "\n" + startup, 1)
 
     # Match the complete mainloop line, including indentation.
     # Preserve the surrounding try/except block.
