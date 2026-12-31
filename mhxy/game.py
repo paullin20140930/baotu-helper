@@ -776,9 +776,11 @@ class GameControls:
                    ("请查看运行日志中的退出原因，或手动确认剩余窗口。" if closed < len(selected) else ""))
 
 
-def _exit_strip(image):
+def _exit_strip(image, log=None):
     """Reject incomplete or irregular tab rows before acting on a close icon."""
     plus, tabs = tab_controls(image)
+    if log:
+        log("Tab 原始识别", f"plus={plus}, tabs={tabs}, count={len(tabs)}")
     if not plus or not 1 <= len(tabs) <= 5:
         return None
     # Captures start at the HWND's left edge. A missing leading close
@@ -846,12 +848,15 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
         return (box and user.GetForegroundWindow() == hwnd and
                 bounds(user, handle) == box and same_window())
 
-    def strip():
+    def strip(initial=False):
         if not ready():
             raise _ExitInterrupted("窗口身份、焦点或位置变化")
         left, top, right, bottom = box
         image = ImageGrab.grab(bbox=(left, top, right, min(bottom, top+85)), all_screens=True)
-        return _exit_strip(image)
+        row = _exit_strip(image, log if initial else None)
+        if initial and not row and debug:
+            debug.snapshot(hwnd, "unrecognized_tabs", image)
+        return row
 
     def wait_for_one_less(previous_tabs):
         previous = len(previous_tabs)
@@ -877,7 +882,7 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
             time.sleep(.2)
         return None
 
-    row = strip()
+    row = strip(initial=True)
     if not row:
         log("跳过", "无法确认完整的 Tab 栏（支持 1 至 5 个）")
         return

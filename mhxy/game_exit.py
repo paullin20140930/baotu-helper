@@ -28,7 +28,11 @@ class ExitDebug:
         self.path = self.folder / "exit.log"
         self.shared = Path(base) / "launch.log"
         self.sequence = 0
-        self.record("退出开始", "debug=" + str(self.folder))
+        try:
+            version = (Path(__file__).resolve().parents[1] / "windows/VERSION").read_text().strip()
+        except OSError:
+            version = "未知"
+        self.record("退出开始", f"版本={version}, debug={self.folder}")
 
     def record(self, key, detail):
         line = f"{datetime.now().strftime('%H:%M:%S.%f')[:-3]}  {key}  {detail}\n"

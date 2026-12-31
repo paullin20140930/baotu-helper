@@ -142,3 +142,12 @@ class ExitTabTests(unittest.TestCase):
         self.user.SetForegroundWindow.assert_called_once()
         self.click.assert_not_called()
         self.user.PostMessageW.assert_not_called()
+
+    def test_unrecognized_strip_is_logged_without_clicking(self):
+        self.strip.return_value = (None, [])
+        self.run_exit()
+        self.click.assert_not_called()
+        self.user.PostMessageW.assert_not_called()
+        self.debug.snapshot.assert_called_once()
+        self.assertEqual(self.debug.snapshot.call_args.args[1], "unrecognized_tabs")
+        self.assertTrue(any("count=0" in c.args[1] for c in self.debug.record.call_args_list))
