@@ -695,9 +695,10 @@ class GameControls:
         self.state(True, f"正在退出 {len(selected)} 个窗口，请暂时不要切换窗口。")
         debug = ExitDebug(SETTINGS.parent)
         debug.record("退出选择", f"共 {len(selected)} 个窗口")
-        worker = Thread(target=close_clients, args=(selected, client, debug), daemon=True)
+        tracked = dict(selected)
+        worker = Thread(target=close_clients, args=(selected, client, debug, tracked), daemon=True)
         worker.start()
-        self.header.after(250, self.check_exit, worker, selected, client, debug)
+        self.header.after(250, self.check_exit, worker, tracked, client, debug)
 
     def select_exit_windows(self, candidates):
         dialog = tk.Toplevel(self.header)
@@ -907,6 +908,9 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
     if not row:
         log("跳过", "无法确认完整的 Tab 栏（支持 1 至 6 个）")
         return
+    if len(row[1]) != 1:
+        log("跳过", "仅允许退出已确认的单 Tab 窗口")
+        return
     while row:
         plus, tabs = row
         count = len(tabs)
@@ -965,68 +969,146 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
         log("重新识别", f"box={box}, tabs={row[1]}")
 
 
-def close_clients(selected, client, debug=None):
+def _split_exit_window(user, hwnd, target, tracked, log):
+    """Detach only from an explicitly authorized source; fail closed on ambiguity."""
+    from PIL import ImageGrab
+    path, pid, _ = target
+    handle = wintypes.HWND(hwnd)
+    def valid(h):
+        return window_pid(h) == pid and identity(h) == path
+    def activate(h):
+        if not valid(h): raise _ExitInterrupted("拆分身份变化")
+        if user.IsIconic(wintypes.HWND(h)): user.ShowWindowAsync(wintypes.HWND(h), 9)
+        user.BringWindowToTop(wintypes.HWND(h)); user.SetForegroundWindow(wintypes.HWND(h))
+        time.sleep(.35)
+        if not valid(h) or user.GetForegroundWindow() != h:
+            raise _ExitInterrupted("拆分前台校验失败")
+    def read(h):
+        if not valid(h) or user.GetForegroundWindow() != h:
+            raise _ExitInterrupted("拆分窗口身份或前台变化")
+        box = bounds(user, wintypes.HWND(h))
+        if not box: raise _ExitInterrupted("无法获取拆分窗口位置")
+        l,t,r,b = box
+        row = _exit_strip(ImageGrab.grab(bbox=(l,t,r,min(b,t+85)), all_screens=True))
+        if not row: raise _ExitInterrupted("无法确认完整 Tab 栏")
+        return box,row
+    def all_handles():
+        found = set()
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(h, _):
+            found.add(h); return True
+        if not user.EnumWindows(visit, 0): raise ctypes.WinError()
+        return found
+    activate(hwnd)
+    box,row = read(hwnd)
+    while len(row[1]) > 1:
+        n = len(row[1]); closes = row[1]
+        old = set(windows()); old_handles = all_handles()
+        x,y = closes[-1]; sx,sy = box[0]+(closes[-2][0]+10+x)//2,box[1]+y
+        area = wintypes.RECT()
+        if not user.SystemParametersInfoW(48,0,ctypes.byref(area),0):
+            raise _ExitInterrupted("无法获取桌面工作区")
+        options = [(box[2]+70,sy+100),(box[0]-70,sy+100),(sx,box[3]+70),(sx,box[1]-70)]
+        # Do not drop on any other game window (including unselected ones).
+        def safe_dest(a,b):
+            if not (area.left+10<a<area.right-10 and area.top+10<b<area.bottom-10): return False
+            for h in old:
+                rect = bounds(user,wintypes.HWND(h))
+                if rect and rect[0]<=a<rect[2] and rect[1]<=b<rect[3]: return False
+            return True
+        dest = next(((a,b) for a,b in options if safe_dest(a,b)),None)
+        if not dest: raise _ExitInterrupted("无安全拖出空间，请手动拆分")
+        if read(hwnd) != (box,row) or set(windows()) != old:
+            raise _ExitInterrupted("拖动前状态变化")
+        child = user.WindowFromPoint(wintypes.POINT(sx,sy))
+        if not child or user.GetAncestor(wintypes.HWND(child),2)!=hwnd or user.GetAsyncKeyState(1)&0x8000:
+            raise _ExitInterrupted("拖动命中校验失败")
+        if not user.SetCursorPos(sx,sy): raise _ExitInterrupted("鼠标定位失败")
+        time.sleep(.1)
+        actual=wintypes.POINT()
+        if not user.GetCursorPos(ctypes.byref(actual)) or max(abs(actual.x-sx),abs(actual.y-sy))>2 or read(hwnd)!=(box,row) or user.GetAsyncKeyState(1)&0x8000:
+            raise _ExitInterrupted("拖动前鼠标或窗口变化")
+        log("开始拖动",f"HWND={hwnd}, 起点={(sx,sy)}, 终点={dest}, Tabs={n}")
+        user.mouse_event(2,0,0,0,0)
+        try:
+            time.sleep(.2)
+            for j in range(1,21):
+                if not valid(hwnd): raise _ExitInterrupted("拖动中源窗口身份变化")
+                if not user.SetCursorPos(round(sx+(dest[0]-sx)*j/20),round(sy+(dest[1]-sy)*j/20)):
+                    raise _ExitInterrupted("拖动鼠标失败")
+                time.sleep(.04)
+            time.sleep(.3)
+        finally: user.mouse_event(4,0,0,0,0)
+        deadline=time.monotonic()+5; stable=None; since=0
+        while time.monotonic()<deadline:
+            current=set(windows()); added=current-old
+            if old.issubset(current) and len(added)==1:
+                new=next(iter(added))
+                rect=bounds(user,wintypes.HWND(new))
+                if new not in old_handles and new not in tracked and valid(new) and rect and rect[2]-rect[0]>=600 and rect[3]-rect[1]>=400:
+                    if stable!=new: stable=new; since=time.monotonic()
+                    elif time.monotonic()-since>=.35: break
+                else: stable=None
+            else: stable=None
+            time.sleep(.15)
+        else: raise _ExitInterrupted("拆分新增窗口未确认，不加入白名单")
+        activate(new); _,new_row=read(new)
+        activate(hwnd); box,row=read(hwnd)
+        if len(new_row[1])!=1 or len(row[1])!=n-1 or set(windows())!=old|{new} or not valid(new):
+            raise _ExitInterrupted("拆分关系未确认，不加入白名单")
+        time.sleep(.2)
+        if read(hwnd)!=(box,row) or set(windows())!=old|{new} or not valid(new):
+            raise _ExitInterrupted("拆分状态不稳定")
+        tracked[new]=(path,pid,caption(new))
+        log("拆分确认",f"源={hwnd}, 新增={new}, 剩余 Tabs={n-1}，加入退出白名单")
+
+
+def close_clients(selected, client, debug=None, tracked=None):
     import traceback
-    user = ctypes.windll.user32
-    user.GetForegroundWindow.restype = user.WindowFromPoint.restype = wintypes.HWND
-    user.GetAncestor.restype = wintypes.HWND
-    # Freeze the original selection. Never add HWNDs from a new enumeration.
-    pending = dict(selected)
-    idle_rounds = 0
-    def report(key, detail):
-        if debug:
-            debug.record(key, detail)
-    report("退出白名单", repr(pending))
-    for round_no in range(1, 7):
-        progress = False
-        report("退出轮次", f"{round_no}/6, 剩余目标={list(pending)}")
-        for hwnd, target in list(pending.items()):
-            path, pid, original_title = target
-            def log(key, detail):
-                nonlocal progress
-                if key == "Tab 退出":
-                    progress = True
-                report(f"退出 {hwnd} {key}", detail)
+    user=ctypes.windll.user32
+    user.GetForegroundWindow.restype=user.WindowFromPoint.restype=wintypes.HWND
+    user.GetAncestor.restype=wintypes.HWND
+    original=dict(selected)
+    if tracked is None: tracked=dict(original)
+    def report(key,detail):
+        if debug: debug.record(key,detail)
+    report("退出白名单",repr(original))
+    blocked=set()
+    for hwnd,target in original.items():
+        try:
+            if target[0]!=client: raise _ExitInterrupted("路径不匹配")
+            _split_exit_window(user,hwnd,target,tracked,lambda k,d: report(f"退出 {hwnd} {k}",d))
+        except Exception as exc:
+            blocked.add(hwnd)
+            report(f"退出 {hwnd} 拆分停止",str(exc))
+    pending={h:t for h,t in tracked.items() if h not in blocked}
+    idle=0
+    for round_no in range(1,7):
+        report("退出轮次",f"{round_no}/6, 剩余目标={list(pending)}")
+        before=set(pending)
+        for hwnd,target in list(pending.items()):
+            path,pid,_=target
+            def log(k,d): report(f"退出 {hwnd} {k}",d)
             try:
-                if (not user.IsWindow(wintypes.HWND(hwnd)) or window_pid(hwnd) != pid):
-                    pending.pop(hwnd, None)
-                    progress = True
-                    log("移除目标", "原句柄消失或 PID 变化，不再操作")
-                    continue
-                if path != client or not pid or identity(hwnd) != path:
-                    log("跳过", "原目标路径或可见身份未确认")
-                    continue
-                # The title may legitimately change after a tab closes.
-                # Refresh it only for the original HWND/PID/path combination.
-                title = caption(hwnd)
-                if window_pid(hwnd) != pid or identity(hwnd) != path:
-                    log("跳过", "刷新标题期间身份变化")
-                    continue
-                log("目标", f"PID={pid}, title={title!r}, path={path!r}, round={round_no}")
-                requested = _close_window(user, hwnd, client, pid, title, debug, log)
-                if requested:
-                    _wait_between_windows(user, hwnd, target, client, debug, log)
-            except _ExitInterrupted as exc:
-                log("停止", str(exc))
+                if path==client and window_pid(hwnd)==pid and identity(hwnd)==path:
+                    _close_window(user,hwnd,client,pid,caption(hwnd),debug,log)
             except Exception:
-                log("异常", traceback.format_exc().strip())
-                logging.exception("无法自动确认游戏退出")
-            finally:
-                # Retire destroyed/replaced handles permanently, even if reused later.
-                if not user.IsWindow(wintypes.HWND(hwnd)) or window_pid(hwnd) != pid:
-                    pending.pop(hwnd, None)
-                    progress = True
-        if not pending:
-            report("退出重试结束", "原始目标均已消失或身份变化")
-            break
-        idle_rounds = 0 if progress else idle_rounds + 1
-        if idle_rounds >= 2:
-            report("退出重试结束", "连续两轮无已验证进展")
-            break
-        if round_no < 6:
-            time.sleep(.8)
-    else:
-        report("退出重试结束", "达到六轮上限")
+                log("异常",traceback.format_exc().strip())
+            # Same two-sample visibility rule as final UI verification.
+            hidden=set()
+            deadline=time.monotonic()+2
+            while True:
+                remaining,hidden,reasons=_exit_status(user,{hwnd:target},client,debug,hidden)
+                if not remaining:
+                    pending.pop(hwnd,None); log("退出进展",reasons[hwnd]); break
+                if time.monotonic()>=deadline: break
+                time.sleep(.25)
+        if not pending: break
+        idle=idle+1 if set(pending)==before else 0
+        if idle>=2:
+            report("退出重试结束","连续两轮无已验证进展"); break
+        time.sleep(.8)
+    report("退出任务结束",f"未确认目标={list(pending)}, 拆分停止={list(blocked)}")
 
 
 def layout(area, count):

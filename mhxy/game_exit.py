@@ -72,7 +72,7 @@ def _exit_template(name, scale):
     return cv2.resize(image, (max(1, round(image.shape[1]*scale)),
                               max(1, round(image.shape[0]*scale))))
 
-def exit_template_point(image, audit=None):
+def exit_template_point(image, audit=None, context_point=None):
     pixels = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
     h, w = pixels.shape[:2]
     def match(name, scale, region):
@@ -89,7 +89,9 @@ def exit_template_point(image, audit=None):
         if not .6 <= scale <= 2: continue
         for suffix in ("_new", ""):
             score,(x,y)=match("button"+suffix,scale,(0,int(h*.35),int(w*.65),h))
-            if score < .85:
+            if context_point is not None:
+                x,y=context_point
+            if context_point is None and score < .85:
                 if audit:
                     audit(f"scale={scale:.2f}, variant={suffix or 'old'}, button={score:.3f}, point={(x,y)}, 标题/相邻未检查：按钮低于0.85")
                 continue
@@ -101,7 +103,7 @@ def exit_template_point(image, audit=None):
             if audit:
                 audit(f"scale={scale:.2f}, variant={suffix or 'old'}, button={score:.3f}, heading={hs:.3f}, neighbor={ns:.3f}, point={(x,y)}, accepted={hs >= .80 and ns >= .80}")
             if hs >= .80 and ns >= .80:
-                hits.append((min(score,hs,ns),(x,y),suffix))
+                hits.append((min(hs,ns) if context_point is not None else min(score,hs,ns),(x,y),suffix))
     if not hits:
         if audit: audit("无通过全部阈值的模板")
         return None
@@ -300,7 +302,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         return fail(reason)
     if exit_click:
         fresh = ImageGrab.grab(bbox=box, all_screens=True)
-        fresh_point = exit_template_point(fresh)
+        fresh_point = exit_template_point(fresh, context_point=point)
         if fresh_point is None or max(abs(a-b) for a,b in zip(fresh_point, point)) > 3:
             return fail("点击前退出菜单已变化")
         reason = check()
@@ -369,6 +371,19 @@ def confirm(hwnd, client, identity, engine, debug=None):
         if clicks and box != previous_box:
             report("停止", "重试前窗口位置变化")
             return False
+        if clicks:
+            cursor=wintypes.POINT()
+            if not user.GetCursorPos(ctypes.byref(cursor)) or max(abs(cursor.x-positions[-1][0]),abs(cursor.y-positions[-1][1]))>2:
+                report("停止", "重试前鼠标已移动")
+                return False
+        park=(box[0]+20,box[1]+100)
+        child=user.WindowFromPoint(wintypes.POINT(*park))
+        if not child or user.GetAncestor(wintypes.HWND(child),2)!=hwnd or user.GetAsyncKeyState(1)&0x8000:
+            report("停止", "鼠标移开位置未确认")
+            return False
+        if not user.SetCursorPos(*park): return False
+        time.sleep(.2)
+        if identity(hwnd)!=client or user.GetForegroundWindow()!=hwnd or bounds(user,handle)!=box: return False
         image = ImageGrab.grab(bbox=box, all_screens=True)
         report("截图", f"box={box}, size={image.size}")
         point = exit_template_point(image, (lambda d: report("模板", d)) if debug else None)
@@ -394,14 +409,6 @@ def confirm(hwnd, client, identity, engine, debug=None):
             capture(f"attempt{attempt}_patch_current", current)
         else:
             report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
-        if clicks:
-            cursor = wintypes.POINT()
-            if not user.GetCursorPos(ctypes.byref(cursor)):
-                report("停止", "无法确认系统鼠标位置")
-                return False
-            if max(abs(v-w) for v,w in zip((cursor.x, cursor.y), positions[-1])) > 2:
-                report("停止", "重试前鼠标已移动")
-                return False
         correction = (0, offsets[attempt-1])
         report("纵向尝试", f"{attempt}/{len(offsets)}, offset={correction}")
         click_events = []
