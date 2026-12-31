@@ -1,0 +1,60 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
+
+from mhxy import game_exit as exit_ui
+
+
+def frame(*tips):
+    image = Image.new("RGB", (400, 300))
+    draw = ImageDraw.Draw(image)
+    for x, y in tips:
+        draw.polygon([(x, y), (x+20, y+10), (x+23, y+20), (x+11, y+23)], "cyan")
+        draw.ellipse((x+9, y+10, x+18, y+18), "gold")
+    return image
+
+
+class ExitCursorTests(unittest.TestCase):
+    def test_tip_requires_one_arrow(self):
+        point = (100, 100)
+        tip = (92, 134)
+        self.assertIsNone(exit_ui.exit_cursor_tip(frame(), point))
+        found = exit_ui.exit_cursor_tip(frame(tip), point)
+        self.assertIsNotNone(found)
+        self.assertLessEqual(max(abs(a-b) for a, b in zip(found, tip)), 2)
+        self.assertIsNone(exit_ui.exit_cursor_tip(frame(tip, point), point))
+
+    def test_retry_requires_visual_confirmation(self):
+        for aligned in (True, False):
+            with self.subTest(aligned=aligned):
+                self.check_retry(aligned)
+
+    @patch.object(exit_ui.ctypes, "windll", create=True)
+    @patch.object(exit_ui, "bounds", return_value=(0, 0, 400, 300))
+    @patch.object(exit_ui.time, "sleep")
+    @patch("PIL.ImageGrab.grab")
+    @patch.object(exit_ui, "exit_template_point")
+    def check_retry(self, aligned, template, grab, sleep, bounds, dll):
+        user = dll.user32
+        user.WindowFromPoint.return_value = 44
+        user.GetForegroundWindow.return_value = user.GetAncestor.return_value = 22
+        user.GetAsyncKeyState.return_value = 0
+        user.IsIconic.return_value = False
+
+        def cursor(ptr):
+            ptr._obj.x, ptr._obj.y = user.SetCursorPos.call_args[0]
+            return True
+
+        user.GetCursorPos.side_effect = cursor
+        point = (100, 100)
+        missed = frame((92, 134))
+        patch_image = Image.new("RGB", (30, 10))
+        template.side_effect = [point, point, point, None]
+        grab.side_effect = [frame(), patch_image, missed, missed, patch_image,
+                            frame(point) if aligned else missed, frame()]
+        self.assertEqual(exit_ui.confirm(22, "game", lambda h: "game", None, Mock()), aligned)
+        self.assertEqual(user.mouse_event.call_count, 4 if aligned else 2)
+        x, y = user.SetCursorPos.call_args[0]
+        self.assertLessEqual(abs(x-108), 2)
+        self.assertLessEqual(abs(y-66), 2)

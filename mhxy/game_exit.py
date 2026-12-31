@@ -149,9 +149,40 @@ def bounds(user, handle):
         return rect.left, rect.top, rect.right, rect.bottom
 
 
-def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False):
+def exit_cursor_tip(image, point):
+    """Locate a single blue arrow with a gold center near the exit button."""
+    x, y = point
+    left, top = x - 64, y - 64
+    region = image.crop((left, top, x + 96, y + 96)).convert("RGB")
+    hsv = cv2.cvtColor(np.asarray(region), cv2.COLOR_RGB2HSV)
+    blue = cv2.inRange(hsv, (80, 90, 130), (115, 255, 255))
+    gold = cv2.inRange(hsv, (15, 100, 130), (43, 255, 255))
+    # Model the two sloping sides and blue tail, leaving the center open.
+    shape = np.zeros((25, 26), np.uint8)
+    cv2.fillPoly(shape, [np.array([(0, 0), (17, 8), (13, 10), (7, 6),
+                                   (9, 16), (7, 19)], np.int32)], 255)
+    cv2.fillPoly(shape, [np.array([(22, 12), (23, 20), (11, 22),
+                                   (13, 19), (18, 18)], np.int32)], 255)
+    scores = cv2.matchTemplate(blue, shape, cv2.TM_CCORR_NORMED)
+    _, score, _, (u, v) = cv2.minMaxLoc(scores)
+    if score < .75 or cv2.countNonZero(gold[v+8:v+22, u+8:u+22]) < 10:
+        return None
+    scores[max(0, v-5):v+6, max(0, u-5):u+6] = 0
+    if scores.max() >= .75:
+        return None
+    return left + u, top + v
+
+
+def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
+    target = x, y
+    if correction is not None:
+        if not exit_click or max(map(abs, correction)) > 48:
+            return False
+        x += correction[0]
+        y += correction[1]
+
     def fail(reason):
         if audit: audit("拒绝点击：" + reason)
         if diagnostic:
@@ -170,6 +201,10 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         if audit: audit(f"焦点校验 foreground={foreground}, target={hwnd}")
         if foreground != hwnd:
             return f"前台窗口不匹配：{foreground}，目标 {hwnd}"
+        if correction is not None:
+            button = user.WindowFromPoint(wintypes.POINT(*target))
+            if not button or user.GetAncestor(wintypes.HWND(button), 2) != hwnd:
+                return "退出按钮被其他窗口遮挡"
         child = user.WindowFromPoint(wintypes.POINT(x, y))
         root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
         if audit: audit(f"命中校验 child={child}, root={root}, target={hwnd}, screen={(x,y)}")
@@ -183,6 +218,16 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     if not user.SetCursorPos(x, y):
         return fail("SetCursorPos 失败")
     time.sleep(.2 if exit_click else .09)
+    if correction is not None:
+        from PIL import ImageGrab
+        reason = check()
+        if reason:
+            return fail(reason)
+        tip = exit_cursor_tip(ImageGrab.grab(bbox=box, all_screens=True), point)
+        if audit:
+            audit(f"校正后游戏光标={tip}, 目标={point}")
+        if tip is None or abs(tip[0]-point[0]) > 6 or abs(tip[1]-point[1]) > 5:
+            return fail("无法确认游戏光标位于退出按钮中心")
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
         return fail("GetCursorPos 失败")
@@ -234,6 +279,7 @@ def confirm(hwnd, client, identity, engine, debug=None):
         user.ShowWindowAsync(handle, 9)
     result = user.SetForegroundWindow(handle)
     report("前置", f"返回={result}, foreground={user.GetForegroundWindow()}")
+    correction = None
     clicks = 0
     previous_box = None
     # Keep the two initial recognition attempts. A retry is allowed only
@@ -283,11 +329,27 @@ def confirm(hwnd, client, identity, engine, debug=None):
                 return False
             continue
         report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
+        if clicks:
+            tip = exit_cursor_tip(image, point)
+            cursor = wintypes.POINT()
+            if tip is None or not user.GetCursorPos(ctypes.byref(cursor)):
+                report("停止", "无法确认游戏光标和系统鼠标位置")
+                return False
+            # Measure against the actual OS position, including any previous correction.
+            local = cursor.x - box[0], cursor.y - box[1]
+            if max(abs(local[i] - point[i] - (correction or (0, 0))[i]) for i in (0, 1)) > 2:
+                report("停止", "重试前鼠标已移动")
+                return False
+            correction = local[0] - tip[0], local[1] - tip[1]
+            report("光标校正", f"系统={local}, 游戏={tip}, 补偿={correction}")
+            if max(map(abs, correction)) > 48:
+                report("停止", "游戏光标偏差过大")
+                return False
         click_events = []
         try:
             clicked = click_button(user, hwnd, client, identity, box, point,
                                    diagnostic=logging.warning,
-                                   audit=click_events.append, exit_click=True)
+                                   audit=click_events.append, exit_click=True, correction=correction)
         finally:
             # Buffer while checking/clicking so filesystem I/O cannot delay those checks.
             for event in click_events:
