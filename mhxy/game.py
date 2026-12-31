@@ -47,7 +47,7 @@ def caption(hwnd):
     return title.value
 
 
-LAUNCHERS = {"mylauncher_x64r", "mypclauncher_x64r", "mygame_x64r"}
+LAUNCHERS = {"my_new", "mylauncher_x64r", "mypclauncher_x64r", "mygame_x64r"}
 
 
 def launcher_target(path):
@@ -171,7 +171,10 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     handle = wintypes.HWND(hwnd)
     title = caption(hwnd).strip()
     stem = PureWindowsPath(path).stem.lower()
-    launcher = stem in {"mylauncher_x64r", "mypclauncher_x64r"} or (
+    # my.exe starts my_new.exe with the same title as the QR client.
+    # Never treat a title containing a role/server as a login screen.
+    dual = stem == "my_new" and not (TITLE.match(title) and not TITLE.fullmatch(title))
+    launcher = dual or stem in {"mylauncher_x64r", "mypclauncher_x64r"} or (
         (path == target_path or stem == "mygame_x64r") and not TITLE.match(title))
     if not launcher and not TITLE.fullmatch(title):
         return "跳过非登录窗口"
@@ -198,7 +201,9 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
 
     image = ImageGrab.grab(bbox=box, all_screens=True)
     step, point = login_step(image, launcher, engine)
-    if step == "等待登录页" and (path == target_path or stem == "mygame_x64r"):
+    if dual and step == "等待启动器" and TITLE.fullmatch(title):
+        step, point = login_step(image, False, engine)
+    elif step == "等待登录页" and (path == target_path or stem == "mygame_x64r"):
         step, point = login_step(image, True, engine)
     if current(hwnd) != path:
         return "识别期间窗口身份变化"
@@ -271,7 +276,10 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                     if count == 1 and time.monotonic() - when >= 8:
                         clicked.discard(key)
             # A launcher can remain visible briefly after its game opens.
-            new = {h: p for h, p in new.items() if (h, p, "登录") not in clicked}
+            # my_new may change screens without replacing the window. Keep
+            # observing it, while the per-step click guard prevents duplicates.
+            new = {h: p for h, p in new.items() if (h, p, "登录") not in clicked
+                   or (len(new) <= total and PureWindowsPath(p).stem.lower() == "my_new")}
             ready = {h: p for h, p in ready.items() if new.get(h) == p}
             if len(new) > total:
                 messages.put("窗口数量超出预期，等待启动器关闭或手动扫码。")

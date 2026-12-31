@@ -154,3 +154,10 @@ class LoginTests(unittest.TestCase):
         user.GetForegroundWindow.return_value = 99
         game.prepare_return_window(user, 42, 7)
         user.SetWindowPos.assert_called_once()
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_my_new_role_window_is_not_a_launcher(self, dll):
+        with patch.object(game, "caption", return_value="梦幻西游 ONLINE - 已登录角色"):
+            result = game.advance_login(1, "my_new.exe", None, game.Event(), set(), "my.exe")
+        self.assertEqual(result, "跳过非登录窗口")
+        dll.user32.SetForegroundWindow.assert_not_called()
