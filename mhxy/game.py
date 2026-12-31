@@ -285,6 +285,7 @@ def launch_windows(before, launcher, log=None):
         root_path = PureWindowsPath(detected[root])
         if root_path.stem.lower() in LAUNCHERS:
             key = ("launcher", window_pid(root) if root != hwnd else pid)
+        else:
             key = ("window", root)
         rank = (width * height, hwnd == root, hwnd == user.GetForegroundWindow())
         if key not in groups or rank > groups[key][0]:
