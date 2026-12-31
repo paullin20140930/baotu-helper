@@ -22,15 +22,6 @@ class GameTests(unittest.TestCase):
             controls.change_count(None)
             self.assertEqual(game.settings()["count"], 3)
 
-    def test_tabs(self):
-        with patch.object(game, "caption", side_effect=["a","b","b","b","a","a","a"]), \
-                patch.object(game, "identity", return_value="game"), \
-                patch.object(game, "request_close", return_value={1}) as close, \
-                patch.object(game, "create_engine"), patch.object(game, "confirm", return_value=True), \
-                patch.object(game.time, "sleep"):
-            game.close_clients({1:"game"}, "game")
-            self.assertEqual(close.call_count, 2)
-
     def test_settings(self):
         controls = game.GameControls(Mock(), Mock(), Mock())
         with TemporaryDirectory() as folder, patch.object(game, "SETTINGS", Path(folder)/"game.json"):

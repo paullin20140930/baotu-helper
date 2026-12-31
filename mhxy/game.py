@@ -704,7 +704,7 @@ class GameControls:
         dialog.title("选择要退出的游戏窗口")
         dialog.transient(self.header.winfo_toplevel())
         dialog.resizable(True, True)
-        ttk.Label(dialog, text="仅退出勾选的窗口；请核对角色名称。多 Tab 窗口请先手动拆分。", wraplength=540).pack(padx=14, pady=12)
+        ttk.Label(dialog, text="将退出勾选窗口内的全部账号（包括后台 Tab）。列表仅显示当前窗口标题。", wraplength=540).pack(padx=14, pady=12)
         frame = ttk.Frame(dialog)
         frame.pack(fill="both", expand=True, padx=12)
         choices = {}
@@ -717,7 +717,7 @@ class GameControls:
         result = {}
         def accept():
             chosen = {h: candidates[h] for h, var in choices.items() if var.get()}
-            if chosen and messagebox.askyesno("确认退出", f"仅退出所选 {len(chosen)} 个窗口？", parent=dialog):
+            if chosen and messagebox.askyesno("确认退出", f"退出所选 {len(chosen)} 个窗口内的全部账号（包括后台 Tab）？", parent=dialog):
                 result.update(chosen)
                 dialog.destroy()
         bar = ttk.Frame(dialog)
@@ -750,63 +750,142 @@ class GameControls:
                    ("请查看运行日志中的退出原因，或手动确认剩余窗口。" if closed < len(selected) else ""))
 
 
-def close_clients(selected, client, debug=None):
-    engine = None
-    user = ctypes.windll.user32
+def _exit_strip(image):
+    """Reject incomplete or irregular tab rows before acting on a close icon."""
+    plus, tabs = tab_controls(image)
+    if not plus or not 1 <= len(tabs) <= 5:
+        return None
+    # Captures start at the HWND's left edge. A missing leading close
+    # icon must not turn a multi-tab window into a single WM_CLOSE target.
+    if not 60 <= tabs[0][0] <= 285 or not 12 <= plus[0] - tabs[-1][0] <= 36:
+        return None
+    gaps = [right[0] - left[0] for left, right in zip(tabs, tabs[1:])]
+    if gaps and (min(gaps) < 60 or max(gaps) > 275 or max(gaps) - min(gaps) > 6
+                 or abs(tabs[0][0] - gaps[0]) > 32):
+        return None
+    return plus, tabs
+
+
+class _ExitInterrupted(Exception):
+    """The selected window is no longer safe to interact with."""
+
+
+def _close_window(user, hwnd, client, pid, title, debug, log):
     from PIL import ImageGrab
+
+    handle = wintypes.HWND(hwnd)
+
+    def same_window():
+        return window_pid(hwnd) == pid and identity(hwnd) == client
+
+    def guarded(target):
+        if target == hwnd and same_window() and caption(hwnd) == title:
+            return client
+
+    if guarded(hwnd) != client:
+        log("跳过", "窗口身份已变化")
+        return
+    if user.IsIconic(handle):
+        user.ShowWindowAsync(handle, 9)
+    user.BringWindowToTop(handle)
+    user.SetForegroundWindow(handle)
+    time.sleep(.35)
+    box = bounds(user, handle)
+
+    def ready():
+        return (box and user.GetForegroundWindow() == hwnd and
+                bounds(user, handle) == box and same_window())
+
+    def strip():
+        if not ready():
+            raise _ExitInterrupted("窗口身份、焦点或位置变化")
+        left, top, right, bottom = box
+        image = ImageGrab.grab(bbox=(left, top, right, min(bottom, top+85)), all_screens=True)
+        return _exit_strip(image)
+
+    def wait_for_one_less(previous_tabs):
+        previous = len(previous_tabs)
+        deadline = time.monotonic() + 5
+        last = None
+        while user.IsWindow(handle) and time.monotonic() < deadline:
+            current = strip()
+            if current:
+                count = len(current[1])
+                if count not in (previous, previous-1):
+                    break
+                if count == previous-1:
+                    if current[1] != previous_tabs[:-1]:
+                        break
+                    state = current, caption(hwnd)
+                    if state == last:
+                        return state
+                    last = state
+                else:
+                    last = None
+            else:
+                last = None
+            time.sleep(.2)
+        return None
+
+    row = strip()
+    if not row:
+        log("跳过", "无法确认完整的 Tab 栏（支持 1 至 5 个）")
+        return
+    while row:
+        plus, tabs = row
+        count = len(tabs)
+        log("Tab 校验", f"plus={plus}, tabs={tabs}, count={count}")
+        if debug:
+            debug.snapshot(hwnd, f"before_close_{count}", ImageGrab.grab(bbox=box, all_screens=True))
+        if strip() != row or guarded(hwnd) != client or not ready():
+            log("停止", "关闭前窗口或 Tab 栏变化")
+            return
+        if count == 1:
+            sent = user.PostMessageW(handle, 0x0010, 0, 0)
+            log("关闭请求", f"WM_CLOSE 返回={sent}")
+        else:
+            sent = click_button(user, hwnd, client, guarded, box, tabs[-1],
+                                diagnostic=lambda reason: log("拒绝点击", reason))
+            log("关闭请求", f"最右侧 Tab={tabs[-1]}, 已点击={sent}")
+        if not sent:
+            return
+        time.sleep(.4)
+        if not user.IsWindow(handle):
+            return
+        # Closing a background tab can activate it and change the window title.
+        # Only accept that change inside the original process and unchanged strip.
+        needs_confirmation = count == 1 or strip() == row
+        if count > 1 and needs_confirmation:
+            title = caption(hwnd)
+        if needs_confirmation and guarded(hwnd) == client and ready():
+            result = confirm(hwnd, client, guarded, None, debug=debug)
+            log("确认结果", f"confirm={result!r}, 剩余数以 Tab 栏复核为准")
+        if count == 1:
+            return
+        # A successful close may change the title while confirm is still checking.
+        # Never repeat a close request based on the dialog result alone.
+        next_state = wait_for_one_less(tabs)
+        if not next_state:
+            log("停止", "窗口已关闭或未确认 Tab 数量稳定减少一个")
+            return
+        row, title = next_state
+        log("Tab 退出", f"{count} → {count-1}")
+
+
+def close_clients(selected, client, debug=None):
     import traceback
-    user.GetForegroundWindow.restype = wintypes.HWND
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = user.WindowFromPoint.restype = wintypes.HWND
+    user.GetAncestor.restype = wintypes.HWND
     for hwnd, (path, pid, title) in selected.items():
         def log(key, detail):
             if debug: debug.record(f"退出 {hwnd} {key}", detail)
         try:
             log("目标", f"PID={pid}, title={title!r}, path={path!r}")
-            def guarded(target):
-                if target == hwnd and window_pid(target) == pid and caption(target) == title:
-                    return identity(target)
-            initial = guarded(hwnd)
-            if initial != client or path != client:
-                log("跳过", f"身份不匹配 actual={initial!r}, expected={client!r}, PID={window_pid(hwnd)}, title={caption(hwnd)!r}")
-                continue
-            handle = wintypes.HWND(hwnd)
-            if user.IsIconic(handle):
-                log("窗口", "恢复最小化窗口")
-                user.ShowWindowAsync(handle, 9)
-            top = user.BringWindowToTop(handle)
-            front = user.SetForegroundWindow(handle)
-            time.sleep(.35)
-            box = bounds(user, handle)
-            actual = guarded(hwnd)
-            foreground = user.GetForegroundWindow()
-            log("前置", f"BringWindowToTop={top}, SetForegroundWindow={front}, foreground={foreground}, box={box}, identity={actual!r}")
-            if not box or actual != client or foreground != hwnd:
-                log("跳过", "窗口位置/身份/前台校验未通过")
-                continue
-            image = ImageGrab.grab(bbox=box, all_screens=True)
-            plus, tabs = tab_controls(image)
-            log("Tab 校验", f"plus={plus}, tabs={tabs}, count={len(tabs)}")
-            if debug: debug.snapshot(hwnd, "before_WM_CLOSE", image)
-            if len(tabs) != 1:
-                log("跳过", "无法确认只有一个 Tab")
-                continue
-            if guarded(hwnd) != client or user.GetForegroundWindow() != hwnd:
-                log("跳过", "发送关闭请求前身份或前台已变化")
-                continue
-            sent = user.PostMessageW(handle, 0x0010, 0, 0)
-            log("关闭请求", f"WM_CLOSE 返回={sent}")
-            if not sent:
-                log("停止", "关闭请求发送失败")
-                continue
-            time.sleep(.4)
-            if guarded(hwnd) != client:
-                log("停止", "关闭请求后窗口不再符合原身份")
-                continue
-            if engine is None:
-                log("初始化", "开始创建 OCR engine")
-                engine = create_engine()
-                log("初始化", "OCR engine 创建完成")
-            result = confirm(hwnd, client, guarded, engine, debug=debug)
-            log("确认结果", f"confirm={result!r}, IsWindow={bool(user.IsWindow(handle))}；不重复 WM_CLOSE")
+            if path == client and pid:
+                _close_window(user, hwnd, client, pid, title, debug, log)
+        except _ExitInterrupted as exc:
+            log("停止", str(exc))
         except Exception:
             log("异常", traceback.format_exc().strip())
             logging.exception("无法自动确认游戏退出")
