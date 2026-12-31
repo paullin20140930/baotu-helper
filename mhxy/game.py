@@ -1058,6 +1058,38 @@ def _tab_click(user, hwnd, path, identify, box, point, action, log):
         raise _TabClickRejected(f"{action}：{reason}")
 
 
+def _stable_tab_next(sample, click, stop, check, action, log):
+    """Wait for two consistent samples. Only retry a click that was not sent."""
+    previous = None
+    rejected = 0
+    target = None
+    while True:
+        check()
+        current = sample()
+        check()
+        if current:
+            hwnd, path, box, point = current
+            if target is not None and target != (hwnd, path):
+                raise RuntimeError(f"{action}：重试时目标窗口已变化")
+            if previous and current[:3] == previous[:3] and all(
+                    abs(a-b) <= 2 for a, b in zip(point, previous[3])):
+                try:
+                    click(hwnd, path, box, point, f"{action} 校验 {rejected+1}/3")
+                    return
+                except _TabClickRejected as exc:
+                    rejected += 1
+                    if rejected >= 3:
+                        raise
+                    target = (hwnd, path)
+                    current = None
+                    if log:
+                        log.record("Tab 重新识别", f"{exc}，重新截图后再校验")
+            elif previous and log:
+                log.record("Tab 等待稳定", f"{action}, HWND={hwnd}, box={box}, point={point}")
+        previous = current
+        stop.wait(.25)
+
+
 def wait_tabs(before, total, stop, messages, launcher=None, log=None):
     from PIL import ImageGrab
     from .game_login import template_step, qr_ready
@@ -1150,9 +1182,9 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
                 box,img=capture(h,p)
                 match=template_step(img,False)
                 if match:
-                    click(h, p, box, match[1], f"下一步 {i+1}/{total}"); return True
+                    return h, p, box, match[1]
             for attempt in range(3):
-                wait_for(next_page)
+                _stable_tab_next(next_page, click, stop, check, f"下一步 {i+1}/{total}", log)
                 stop.wait(.3); check()
                 until=time.monotonic()+2
                 absent=0

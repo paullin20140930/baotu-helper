@@ -29,3 +29,43 @@ class TabClickTests(unittest.TestCase):
         game._tab_click(Mock(), 7, "game", Mock(), (0, 0, 800, 600),
                         (50, 40), "新建 Tab 2/3", log)
         self.assertIn("鼠标实际坐标", log.record.call_args.args[1])
+
+
+class StableNextTests(unittest.TestCase):
+    def setUp(self):
+        self.target = (7, "game", (0, 0, 800, 600), (700, 550))
+        self.moved = (7, "game", (10, 0, 810, 600), (701, 551))
+        self.click, self.stop, self.check, self.log = Mock(), Mock(), Mock(), Mock()
+
+    def run_samples(self, *samples):
+        game._stable_tab_next(Mock(side_effect=samples), self.click, self.stop,
+                              self.check, "下一步 1/3", self.log)
+
+    def test_waits_for_new_position_and_fresh_match(self):
+        shifted = self.moved[:3] + ((690, 540),)
+        self.run_samples(self.target, self.moved, None, shifted, self.moved, self.moved)
+        self.click.assert_called_once_with(*self.moved, "下一步 1/3 校验 1/3")
+        self.assertEqual(self.stop.wait.call_count, 5)
+        self.stop.wait.assert_called_with(.25)
+
+    def test_rechecks_after_rejection(self):
+        self.click.side_effect = [game._TabClickRejected("焦点变化"), None]
+        self.run_samples(self.target, self.target, self.moved, self.moved)
+        self.assertEqual(self.click.call_count, 2)
+        self.assertEqual(self.click.call_args.args[:4], self.moved)
+
+    def test_rejection_limit(self):
+        self.click.side_effect = game._TabClickRejected("遮挡")
+        with self.assertRaisesRegex(game._TabClickRejected, "遮挡"):
+            self.run_samples(*([self.target] * 6))
+        self.assertEqual(self.click.call_count, 3)
+
+    def test_no_retry_on_replacement_or_stop(self):
+        self.click.side_effect = game._TabClickRejected("焦点变化")
+        with self.assertRaisesRegex(RuntimeError, "目标窗口已变化"):
+            self.run_samples(self.target, self.target, (8,) + self.target[1:])
+        self.click.assert_called_once()
+        self.check.side_effect = [None, None, RuntimeError("停止")]
+        with self.assertRaisesRegex(RuntimeError, "停止"):
+            self.run_samples(self.target, self.target)
+        self.click.assert_called_once()
