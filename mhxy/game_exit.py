@@ -229,8 +229,8 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     if not user.SetCursorPos(x, y):
         return fail("SetCursorPos 失败")
     time.sleep(.2 if exit_click else .09)
-    # Only a verified retry needs a game cursor measurement.
-    if correction is not None:
+    # Verify the game cursor on every exit click.
+    if exit_click:
         from PIL import ImageGrab
 
         def measure():
@@ -258,6 +258,23 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         tip, reason = measure()
         if reason:
             return fail(reason)
+        if tip is not None and not _inside_exit_button(tip, point):
+            dx = point[0] - tip[0]
+            dy = point[1] - tip[1]
+            if max(abs(x + dx - target[0]), abs(y + dy - target[1])) > 48:
+                return fail("游戏光标偏差过大")
+            x += dx
+            y += dy
+            if audit: audit(f"光标校正 delta={(dx, dy)}, screen={(x, y)}")
+            reason = check()
+            if reason:
+                return fail(reason)
+            if not user.SetCursorPos(x, y):
+                return fail("SetCursorPos 失败")
+            time.sleep(.2)
+            tip, reason = measure()
+            if reason:
+                return fail(reason)
         if not _inside_exit_button(tip, point):
             return fail("无法确认游戏光标位于退出按钮安全区")
     actual = wintypes.POINT()
@@ -280,6 +297,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         return fail(reason)
     if on_position:
         on_position((x, y))
+    started = time.perf_counter()
     user.mouse_event(0x0002, 0, 0, 0, 0)
     try:
         if exit_click and audit:
@@ -288,7 +306,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     finally:
         user.mouse_event(0x0004, 0, 0, 0, 0)
         if exit_click and audit:
-            audit(f"鼠标左键 UP screen={(x, y)}")
+            audit(f"鼠标左键 UP screen={(x, y)}, 实际按压时间={(time.perf_counter()-started)*1000:.1f}ms")
     if audit and not exit_click:
         audit("已发送鼠标左键 DOWN/UP（不代表游戏已退出）")
     return True
@@ -365,25 +383,14 @@ def confirm(hwnd, client, identity, engine, debug=None):
             continue
         report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
         if clicks:
-            tip = exit_cursor_tip(image, point)
             cursor = wintypes.POINT()
-            if tip is None:
-                capture(f"attempt{attempt}_cursor_missing", image.crop((x-64, y-64, x+96, y+96)))
-                report("停止", "重试前无法识别游戏光标")
-                return False
             if not user.GetCursorPos(ctypes.byref(cursor)):
-                report("停止", "无法确认游戏光标和系统鼠标位置")
+                report("停止", "无法确认系统鼠标位置")
                 return False
-            # Measure against the actual OS position, including any previous correction.
-            local = cursor.x - box[0], cursor.y - box[1]
-            if max(abs(local[i] + box[i] - positions[-1][i]) for i in (0, 1)) > 2:
+            if max(abs(v-w) for v,w in zip((cursor.x, cursor.y), positions[-1])) > 2:
                 report("停止", "重试前鼠标已移动")
                 return False
-            correction = local[0] - tip[0], local[1] - tip[1]
-            report("光标校正", f"系统={local}, 游戏={tip}, 补偿={correction}")
-            if max(map(abs, correction)) > 48:
-                report("停止", "游戏光标偏差过大")
-                return False
+        correction = None
         click_events = []
         missed = []
         try:
