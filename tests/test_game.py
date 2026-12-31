@@ -168,4 +168,4 @@ class GameTests(unittest.TestCase):
         stop.is_set.side_effect = [False, True]
         game.wait_login({1}, 2, stop, messages, log=log)
         log.record.assert_called_once_with("窗口", "检测到 1，排除 1，新增 0")
-        self.assertTrue(messages.get_nowait().startswith("等待新窗口"))
+        self.assertTrue(messages.get_nowait().startswith("未发现可操作的新窗口"))

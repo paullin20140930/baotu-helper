@@ -124,14 +124,22 @@ class ExistingWindows:
             raise ctypes.WinError()
 
     def __contains__(self, hwnd):
+        return bool(self.exclusion(hwnd))
+
+    def exclusion(self, hwnd):
         if hwnd in self.handles:
-            return True
+            return "启动前已有窗口"
         user = ctypes.windll.user32
         user.GetAncestor.restype = wintypes.HWND
         owner = user.GetAncestor(wintypes.HWND(hwnd), 3)  # GA_ROOTOWNER
         pid = window_pid(hwnd)
-        return (not pid or pid in self.game_pids or owner in self.handles
-                or (owner and owner != hwnd and window_pid(owner) in self.game_pids))
+        if not pid:
+            return "进程已退出或无法读取"
+        if pid in self.game_pids:
+            return "属于已打开的游戏进程"
+        if owner in self.handles or (owner and owner != hwnd and window_pid(owner) in self.game_pids):
+            return "属于原窗口的附属窗口"
+        return None
 
 
 def prepare_return_window(user, launcher, assistant):
@@ -243,7 +251,17 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
             detected = windows(launching=True, launcher=launcher)
-            new = {h: p for h, p in detected.items() if h not in before}
+            new = {}
+            for h, p in detected.items():
+                if isinstance(before, ExistingWindows):
+                    exclusion = before.exclusion(h)
+                    if exclusion and log:
+                        log.record(f"{h} {PureWindowsPath(p).name}", "排除：" + exclusion)
+                    if exclusion:
+                        continue
+                elif h in before:
+                    continue
+                new[h] = p
             if log:
                 log.record("窗口", f"检测到 {len(detected)}，排除 {len(detected)-len(new)}，新增 {len(new)}")
             # Retry once after re-detecting the button, only if there is still
@@ -259,6 +277,8 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 messages.put("窗口数量超出预期，等待启动器关闭或手动扫码。")
             else:
                 reason = "等待新窗口，请检查启动设置" if not new and not attempts else "等待游戏打开"
+                if detected and not new and not attempts:
+                    reason = "未发现可操作的新窗口，请查看启动日志"
                 for h, p in new.items():
                     if stop.is_set():
                         return
