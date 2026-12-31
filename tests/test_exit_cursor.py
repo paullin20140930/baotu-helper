@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
@@ -16,6 +17,20 @@ def frame(*tips):
 
 
 class ExitCursorTests(unittest.TestCase):
+    def test_recorded_exit_clicks(self):
+        fixtures = Path(__file__).parent / "fixtures" / "game_exit"
+        # Original window coordinates of the crop, excluding the account title bar.
+        left, top = 295, 210
+        for attempt in (1, 2, 3):
+            with self.subTest(attempt=attempt), Image.open(fixtures / f"after_{attempt}.png") as image:
+                button = exit_ui.exit_template_point(image)
+                self.assertIsNotNone(button)
+                self.assertEqual((left + button[0], top + button[1]), (345, 646))
+                tip = exit_ui.exit_cursor_tip(image, button)
+                self.assertIsNotNone(tip)
+                self.assertEqual((left + tip[0], top + tip[1]), (337, 680))
+                self.assertEqual((button[0] - tip[0], button[1] - tip[1]), (8, -34))
+
     def test_tip_requires_one_arrow(self):
         point = (100, 100)
         tip = (92, 134)
