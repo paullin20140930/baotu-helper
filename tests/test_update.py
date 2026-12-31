@@ -96,6 +96,29 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((self.base/u.VERSION).read_text(), "1.10.0")
         self.assertEqual((self.base/"my-report.txt").read_text(), "keep")
 
+    def test_update_preserves_four_equipped_items(self):
+        from mhxy.gear import Archive, BASE
+        self.old_install()
+        u.unpack(BytesIO(self.archive()), self.work, "1.10.0")
+        profile = self.root / "AppData" / "Roaming"
+        with patch.dict("os.environ", APPDATA=str(profile)):
+            db = Archive()
+            self.assertEqual(db.path, profile / "MHXY" / "gear.db")
+            role = db.roles()[0]
+            for slot, name, stats in [("武器", "四法青云", "命中+809"),
+                                      ("项链", "八卦坠", "灵力+128"),
+                                      ("鞋子", "追星踏月", "速度+48"),
+                                      ("衣服", "龙骨甲", "防御+249")]:
+                db.save(role, BASE, dict(slot=slot, name=name, stats=stats, notes="手动核对"),
+                        name.encode())
+            before = db.load(role)
+            self.assertEqual(len(before[BASE]), 4)
+            u.swap(self.base, self.work, Mock())
+            restored = Archive()
+            self.assertEqual(restored.load(role), before)
+            for slot, item in before[BASE].items():
+                self.assertEqual(restored.picture(role, BASE, slot), item["name"].encode())
+
     def test_rollback(self):
         self.old_install()
         u.unpack(BytesIO(self.archive()), self.work, "1.10.0")
