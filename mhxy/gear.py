@@ -17,7 +17,7 @@ ATTRS = """伤害 命中 防御 气血 魔法 灵力 速度 体质 力量 魔力
 气血回复效果 格挡值 抵抗封印命中率""".split()
 TOKEN = re.compile("(" + "|".join(sorted(ATTRS, key=len, reverse=True))
                    + r")([+-]\d+(?:\.\d+)?)(?:\[([+-]\d+)\])?(%?)")
-NAMES = {"八卦坠": "项链", "龙骨甲": "衣服", "乾坤帽": "头盔", "枫华戒": "戒指", "追星踏月": "鞋子", "四法青云": "武器",
+NAMES = {"九州履": "鞋子", "风月宝链": "项链", "八卦坠": "项链", "龙骨甲": "衣服", "乾坤帽": "头盔", "枫华戒": "戒指", "追星踏月": "鞋子", "四法青云": "武器",
          "芝兰佩": "佩饰", "翠叶环": "耳饰", "命魂之玉": "命魂之玉"}
 
 
@@ -29,7 +29,7 @@ def parse(lines, positions=None):
     """Propose editable rows. Ignore dated buffs and shared bonuses."""
     raw = "\n".join(lines)
     lines = [clean(line) for line in lines if line.strip()]
-    heading = "".join(lines[:2])
+    heading = "".join(lines[:2]).replace("九州厦", "九州履")
     name = next((n for n in NAMES if n in heading), lines[0] if lines else "")
     text = ("|" if positions is None else "\n").join(lines)
     slot = NAMES.get(name, "")
@@ -73,9 +73,15 @@ def parse(lines, positions=None):
         if bonus and ("万里横行" in text or "符石组合" in text):
             append("伤害+" + bonus[1])
             continue
-        reverse = re.fullmatch(r"([+-]\d+)(" + "|".join(ATTRS) + ")", line)
-        if reverse:
-            line = reverse[2] + reverse[1]
+        if slot == "头盔" and re.fullmatch(r"[+]\d+防御-\d+魔法", line):
+            line = line.split("-")[0]
+        # Smelting uses signed values before labels, sometimes twice per row.
+        if re.search(r"(?:^|[|])[+-]\d+[^0-9.]", line):
+            reverse = re.findall(r"([+-]\d+)(" + "|".join(ATTRS) + ")", line)
+            if reverse and (len(reverse) > 1 or not TOKEN.search(line)):
+                for amount, attr in reverse:
+                    append(attr + amount)
+                continue
         for m in TOKEN.finditer(line):
             if m.start() and line[m.start()-1] == "时":
                 continue
@@ -118,6 +124,51 @@ def scan(image, engine):
     return result
 
 
+def recover_equipment_line(slot, line, contrast):
+    """Retry split labels on the green channel before merging OCR passes."""
+    if slot == "头盔":
+        # A leading signed number belongs to the stat on its right.
+        reverse = re.fullmatch(r"([+]\d+)防御[+-]?\d+魔法", line)
+        if reverse:
+            line = "防御" + reverse[1]
+        elif "气" in line and "+" in line:
+            line = re.sub(r"^.{1,5}:气[面而血]", "气血", line).rstrip("/")
+            pair = re.fullmatch(r"(气血[+]\d+)(速度[+][\d.]+)", line)
+            if pair:
+                line = pair[2] + pair[1]
+        elif "互合:" in line:
+            line = line.split(":")[-1]
+    elif slot == "武器":
+        if "伤售+" in line:
+            line = line.replace("伤售+", "伤害+").split(":")[-1]
+        elif re.match(r"伤.\+\d+命?中\+", line):
+            enhanced = contrast(-1, 172, 1)
+            pair = re.fullmatch(r"(伤害\+\d+)(命中\+\d+)", enhanced)
+            if pair:
+                line = pair[2] + pair[1]
+        elif "力量" in line and "+" not in line:
+            line = contrast()
+        elif "防御+" in line and "力量" not in line:
+            enhanced = contrast(-2)
+            if "力量+" in enhanced and "防御+" in enhanced:
+                line = enhanced
+            elif re.search(r"男量\d防御\+", line):
+                line = re.sub(r"^.*男量(\d)防御", r"力量+\1防御", line)
+    elif slot == "项链":
+        if line.startswith("男+"):
+            line = contrast()
+        elif "速康" in line and "血+" in line:
+            line = re.sub(r"^.*血\+(\d+)速康", r"气血+\1速度", line)
+            speed = re.search(r"速康[+]?(\d+\.\d+)", contrast())
+            if speed:
+                line = line.split("速度")[0] + "速度+" + speed[1]
+        elif "速度" in line and "气血" not in line:
+            enhanced = contrast(-2)
+            if "气面+" in enhanced:
+                line = enhanced.replace("气面+", "气血+")
+    return line
+
+
 def recover_rows(image, boxes, reading, engine, scale):
     """Re-read native 14px tooltip lines when the detector splits labels and numbers."""
     import numpy as np
@@ -130,7 +181,7 @@ def recover_rows(image, boxes, reading, engine, scale):
     yellow = np.minimum(r, g) - b
     anchors = [(int(box[0][0]/scale), int((box[0][1]+box[2][1])/(2*scale)), clean(text))
                for box, text, _ in boxes]
-    left = next((x for x, _, t in anchors if reading["name"] == t), None)
+    left = next((x for x, _, t in anchors if reading["name"] in t.replace("九州厦", "九州履")), None)
     if left is None:
         return reading
     # Wide tooltips wrap the lower part of the description into the left column.
@@ -150,6 +201,29 @@ def recover_rows(image, boxes, reading, engine, scale):
         for y in range(int(run[0])+6, int(run[-1])-4, 14):
             if not any(abs(y-other)<6 for other in candidates):
                 candidates.add(y)
+
+    # Small armor and boot tooltips often lose the entire green label.
+    # Retry with smaller row spacing when the main stat was lost.
+    main_stat = {"鞋子": "速度", "衣服": "防御"}.get(reading["slot"])
+    compact = bool(main_stat and image.width < 320 and not any(
+        v.startswith(main_stat) and y < image.height / 2
+        for v, (y, _) in zip(reading["stats"].splitlines(), reading["_coords"])))
+    if compact:
+        for bx, y, text in anchors:
+            if x-5 <= bx < x+150 and ("体质" in text or "速度" in text):
+                candidates.add(y)
+        active = np.flatnonzero((green[:, left:left+145] > 60).sum(axis=1) > 5)
+        for run in np.split(active, np.where(np.diff(active) > 2)[0]+1):
+            if len(run) >= 39:
+                bottom = int(run[-1])-6
+                candidates = {v for v in candidates if not run[0] <= v <= run[-1]}
+                candidates.update(range(bottom, int(run[0])+4, -13))
+
+    def read(pixels):
+        strip = Image.fromarray(np.clip(pixels, 0, 255).astype("uint8")).convert("RGB")
+        rows, _ = engine(strip.resize((strip.width*4, 56)), use_det=False, use_cls=False)
+        return clean(rows[0][0]) if rows and rows[0][1] >= .60 else ""
+
     extra, positions = [], [0]
     last = -10
     for y in sorted(candidates):
@@ -159,11 +233,23 @@ def recover_rows(image, boxes, reading, engine, scale):
         if max((green[band] > 60).sum(), (yellow[band] > 60).sum()) < 35:
             continue
         last = y
-        def read(pixels):
-            strip = Image.fromarray(np.clip(pixels, 0, 255).astype("uint8")).convert("RGB")
-            rows, _ = engine(strip.resize((strip.width*4, 56)), use_det=False, use_cls=False)
-            return clean(rows[0][0]) if rows and rows[0][1] >= .60 else ""
         line = read(rgb[band])
+        if compact:
+            start = left + int(reading["slot"] == "衣服")
+            def strip(offset, width, mono=True):
+                band = np.s_[y-7+offset:y+8+offset, start:start+width]
+                return read(g[band]*2-150 if mono else rgb[band])
+            choices = [line, strip(0, 158), strip(0, 158, False), strip(0, 102)]
+            if not line.startswith("+"):
+                choices += [strip(1, 158), strip(1, 158, False), strip(1, 102)]
+            choices = [re.sub(r"^(符石|待石):节?害[+]", "伤害+", v) for v in choices]
+            line = max(choices, key=lambda v: (len(TOKEN.findall(v)), v.startswith("符石:")))
+            line = re.sub(r"^[符待特][石右]石?:", "", line)
+
+        if reading["slot"] in ("头盔", "武器", "项链"):
+            def contrast(offset=0, width=158, shift=0):
+                return read(g[y-7+offset:y+8+offset, x+shift:x+shift+width]*2-150)
+            line = recover_equipment_line(reading["slot"], line, contrast)
         if not line or any(word in line for word in ("临时", "生效", "套装", "效果", "制造者")):
             continue
         if "/" in line or re.search(r"\d+:\d+", line):
@@ -178,9 +264,37 @@ def recover_rows(image, boxes, reading, engine, scale):
                     break
         extra.append(line)
         positions.append(y)
+    if reading["slot"] == "项链":
+        for bx, y, text in anchors:
+            if bx < x-48 or bx > x+176 or not ("互合" in text or "点伤害" in text):
+                continue
+            if y < 8 or y+8 >= len(rgb) or any(abs(y-v) < 6 for v in positions):
+                continue
+            if "互合" in text:
+                line = read(g[y-5:y+10, x:x+158]*2-150).split(":")[-1]
+            elif "万里横行" in reading["notes"]:
+                line = read(g[y-7:y+8, x:x+158]*2-150)
+                if not re.fullmatch(r".{0,2}自身\d+点伤害[.。]?", line):
+                    continue
+                line = re.sub(r"^.*自身(\d+)点伤害.*$", r"伤害+\1", line)
+            else:
+                continue
+            extra.append(line)
+            positions.append(y)
     if not extra:
         return reading
     recovered = parse([reading["name"]] + extra, positions)
+    if compact:
+        # A lost decimal point in a full-image pass must not override the
+        # higher-resolution rune reading on the same row.
+        for stat, (y, _) in zip(recovered["stats"].splitlines(), recovered["_coords"]):
+            if "." not in stat:
+                continue
+            old = reading["stats"].splitlines()
+            for i, (other, _) in enumerate(reading["_coords"]):
+                if abs(y-other) <= 5 and old[i] == stat.replace(".", ""):
+                    old[i] = stat
+            reading["stats"] = "\n".join(old)
     recovered["slot"] = reading["slot"]
     return reconcile(reading, recovered)
 

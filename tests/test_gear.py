@@ -172,3 +172,21 @@ class GearTests(unittest.TestCase):
                 result = scan(image, engine)
                 self.assertEqual((result["name"], result["slot"]), (name, slot))
                 self.assertCountEqual(result["stats"].splitlines(), stats.split())
+
+    @unittest.skipUnless(os.environ.get("GEAR_OCR_TEST"), "slow equipment OCR")
+    def test_ordered_alternate_tooltips(self):
+        from mhxy.ocr import create_engine
+        engine = create_engine()
+        for file, name, slot, stats in [
+            ("armor_alt", "龙骨甲", "衣服", "防御+259 力量+12 体质-4 气血+15 速度+1.5 伤害+1.5 力量+1 速度+1.5 伤害+2 体质+3 力量+5 防御+28"),
+            ("shoes_alt", "九州履", "鞋子", "防御+40 敏捷+29 速度+88 体质+1 伤害+1.5 伤害+1.5 力量+1 法术防御+3 防御+6 敏捷+1"),
+            ("weapon_alt", "四法青云", "武器", "命中+835 伤害+451 伤害+1.5 力量+1 力量+1 防御+3 力量+1 防御+3 伤害+3.5"),
+            ("helmet_alt", "乾坤帽", "头盔", "防御+42 伤害+8 命中+275 速度+1.5 气血+15 速度+1.5 气血+15 速度+1.5 气血+15 气血+15 力量+2 防御+8"),
+            ("necklace_alt", "风月宝链", "项链", "灵力+113 气血+15 速度+1.5 气血+15 速度+1.5 气血+20 魔力+2 伤害+4 灵力+5"),
+        ]:
+            with self.subTest(file=file), Image.open(GEAR / (file + ".jpg")) as image:
+                result = scan(image, engine)
+                self.assertEqual((result["name"], result["slot"]), (name, slot))
+                self.assertEqual(result["stats"].splitlines(), stats.split())
+                if slot == "项链":
+                    self.assertEqual(values(result["stats"])["灵力"], 118)
