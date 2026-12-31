@@ -248,6 +248,57 @@ class LaunchLog:
             self.path = None
 
 
+def launch_windows(before, launcher, log=None):
+    """Count launcher instances, not each top-level surface created by one launcher."""
+    detected = windows(launching=True, launcher=launcher)
+    selected = {}
+    groups = {}
+    skipped = 0
+    for hwnd, path in detected.items():
+        if not isinstance(before, ExistingWindows):
+            if hwnd not in before:
+                selected[hwnd] = path
+            else:
+                skipped += 1
+            continue
+        name = PureWindowsPath(path)
+        label = f"{hwnd} {name.name}"
+        exclusion = before.exclusion(hwnd)
+        if exclusion:
+            skipped += 1
+            if log:
+                log.record(label, "排除：" + exclusion)
+            continue
+        user = ctypes.windll.user32
+        handle = wintypes.HWND(hwnd)
+        pid = window_pid(hwnd)
+        owner = user.GetAncestor(handle, 3) or hwnd
+        box = bounds(user, handle)
+        if not pid or not box:
+            continue
+        width, height = box[2]-box[0], box[3]-box[1]
+        if log:
+            log.record("候选 " + label, f"进程 {pid}，所属窗口 {owner}，尺寸 {width}x{height}")
+        # Independent client windows can share a process. Only collapse known
+        # launcher surfaces, or windows explicitly owned by a detected root.
+        root = owner if owner in detected else hwnd
+        root_path = PureWindowsPath(detected[root])
+        if root_path.stem.lower() in LAUNCHERS:
+            key = ("launcher", window_pid(root) if root != hwnd else pid)
+            key = ("window", root)
+        rank = (width * height, hwnd == root, hwnd == user.GetForegroundWindow())
+        if key not in groups or rank > groups[key][0]:
+            groups[key] = (rank, hwnd, path)
+    for _, hwnd, path in groups.values():
+        selected[hwnd] = path
+    if log:
+        detail = f"检测到 {len(detected)}，排除 {skipped}，新增 {len(selected)}"
+        if len(detected) > skipped + len(selected):
+            detail += "，选用窗口 " + ", ".join(map(str, selected))
+        log.record("窗口", detail)
+    return selected
+
+
 def wait_login(before, total, stop, messages, launcher=None, log=None):
     attempts = {}
     ready, clicked = {}, set()
@@ -255,20 +306,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
     try:
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
-            detected = windows(launching=True, launcher=launcher)
-            new = {}
-            for h, p in detected.items():
-                if isinstance(before, ExistingWindows):
-                    exclusion = before.exclusion(h)
-                    if exclusion and log:
-                        log.record(f"{h} {PureWindowsPath(p).name}", "排除：" + exclusion)
-                    if exclusion:
-                        continue
-                elif h in before:
-                    continue
-                new[h] = p
-            if log:
-                log.record("窗口", f"检测到 {len(detected)}，排除 {len(detected)-len(new)}，新增 {len(new)}")
+            new = launch_windows(before, launcher, log)
             # Retry once after re-detecting the button, only if there is still
             # a missing client. A lingering launcher must not open an extra game.
             if len(new) <= total:
@@ -284,8 +322,8 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
             if len(new) > total:
                 messages.put("窗口数量超出预期，等待启动器关闭或手动扫码。")
             else:
-                reason = "等待新窗口，请检查启动设置" if not new and not attempts else "等待游戏打开"
-                if detected and not new and not attempts:
+                reason = "等待游戏打开"
+                if not new and not attempts:
                     reason = "未发现可操作的新窗口，请查看启动日志"
                 for h, p in new.items():
                     if stop.is_set():
@@ -415,7 +453,7 @@ class GameControls:
 
     def wait_for_window(self, sent, remaining):
         try:
-            opened = {h for h in windows(launching=True, launcher=self.launch_path) if h not in self.before}
+            opened = launch_windows(self.before, self.launch_path, self.log)
         except OSError as exc:
             self.state(False, str(exc))
             return

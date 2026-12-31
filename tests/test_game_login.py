@@ -161,3 +161,27 @@ class LoginTests(unittest.TestCase):
             result = game.advance_login(1, "my_new.exe", None, game.Event(), set(), "my.exe")
         self.assertEqual(result, "跳过非登录窗口")
         dll.user32.SetForegroundWindow.assert_not_called()
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_launcher_surfaces_count_once_but_independent_launchers_remain(self, dll):
+        user = dll.user32
+        user.GetForegroundWindow.return_value = 12
+        owners = {11: 10}
+        user.GetAncestor.side_effect = lambda h, flag: owners.get(h.value, h.value)
+        before = game.ExistingWindows.__new__(game.ExistingWindows)
+        before.handles, before.game_pids = {1}, {100}
+        pids = {10: 200, 11: 201, 12: 200, 13: 300, 14: 300}
+        detected = {1: "mhtab.exe", 10: "my_new.exe", 11: "my_new.exe", 12: "my_new.exe"}
+        sizes = {10: (1000, 700), 11: (500, 300), 12: (400, 400)}
+        def bounds(user, handle):
+            return (0, 0, *sizes.get(handle.value, (800, 600)))
+        with patch.object(game, "windows", return_value=detected), \
+                patch.object(game, "window_pid", side_effect=pids.get), \
+                patch.object(game, "bounds", side_effect=bounds):
+            log = Mock()
+            self.assertEqual(game.launch_windows(before, "my.exe", log), {10: "my_new.exe"})
+            self.assertIn("选用窗口 10", log.record.call_args.args[1])
+            detected[13] = "my_new.exe"
+            self.assertEqual(set(game.launch_windows(before, "my.exe")), {10, 13})
+            detected[13] = detected[14] = "mhtab.exe"
+            self.assertEqual(set(game.launch_windows(before, "my.exe")), {10, 13, 14})
