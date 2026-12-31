@@ -48,7 +48,9 @@ class GameTests(unittest.TestCase):
         controls.header.after.side_effect = lambda ms, fn, *args: fn(*args)
         shell = dll.shell32.ShellExecuteW
         shell.return_value = 42
-        with patch.object(game, "windows", return_value=dict.fromkeys(range(1,5), "game")), \
+        snapshots = [dict.fromkeys(ids, "game") for ids in
+                     [[4], [4,1], [4,1], [4,1,2], [4,1,2], [4,1,2,3]]]
+        with patch.object(game, "windows", side_effect=snapshots), \
                 patch.object(game, "tile", return_value=3) as tile:
             controls.start_one(0)
             tile.assert_called_once_with({1:"game", 2:"game", 3:"game"})
@@ -80,3 +82,31 @@ class GameTests(unittest.TestCase):
         self.assertIsNone(exit_point([title, merged, merged], image))
         self.assertEqual(exit_point([title, row(515,483,60,"退出游戏"),
                                      row(580,483,60,"到主界面")], image),(545,493))
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_launch_waits_and_stops_when_all_clients_appear(self, dll):
+        controls = game.GameControls(Mock(), Mock(), Mock())
+        controls.data = dict(launcher="game.exe", count=2)
+        controls.before = {4}
+        dll.shell32.ShellExecuteW.return_value = 42
+        with patch.object(game, "windows", return_value={4:"game"}):
+            controls.wait_for_window(1, 2)
+            controls.header.after.assert_called_with(200, controls.wait_for_window, 1, 1)
+            controls.wait_for_window(1, 1)
+            controls.header.after.assert_called_with(1000, controls.start_one, 1)
+        with patch.object(game, "windows", return_value={4:"game", 5:"game", 6:"game"}):
+            controls.wait_for_window(1, 50)
+            controls.header.after.assert_called_with(1500, controls.arrange, 40)
+
+    @patch.object(game.ctypes, "windll", create=True)
+    def test_launcher_is_not_a_close_target(self, dll):
+        user = dll.user32
+        user.GetWindow.return_value = 0
+        def size(hwnd, rect):
+            rect._obj.right, rect._obj.bottom = 900, 600
+            return 1
+        user.GetWindowRect.side_effect = size
+        with patch.object(game, "caption", return_value="登录器"), patch.object(
+                game, "executable", return_value=r"C:\game\MyLauncher_x64r.exe"):
+            self.assertIsNone(game.identity(123))
+            self.assertTrue(game.identity(123, launching=True))

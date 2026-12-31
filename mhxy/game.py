@@ -9,6 +9,7 @@ import sys
 from threading import Thread
 import time
 import logging
+from pathlib import PureWindowsPath
 
 from .ocr import create_engine
 from .game_exit import confirm
@@ -44,20 +45,28 @@ def caption(hwnd):
     return title.value
 
 
-def identity(hwnd):
+def identity(hwnd, launching=False):
     user = ctypes.windll.user32
     handle = wintypes.HWND(hwnd)
     if user.IsWindowVisible(handle) and not user.GetWindow(handle, 4):  # GW_OWNER
         if TITLE.match(caption(hwnd)):
             return executable(hwnd)
+        if launching and "聊天" not in caption(hwnd):
+            path = executable(hwnd)
+            if path and PureWindowsPath(path).stem.lower() in {
+                    "mylauncher_x64r", "mypclauncher_x64r", "mygame_x64r"}:
+                rect = wintypes.RECT()
+                if (user.GetWindowRect(handle, ctypes.byref(rect))
+                        and rect.right - rect.left >= 320 and rect.bottom - rect.top >= 240):
+                    return path
     return None
 
 
-def windows():
+def windows(launching=False):
     result = {}
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd, _):
-        path = identity(hwnd)
+        path = identity(hwnd, launching)
         if path:
             result[hwnd] = path
         return True
@@ -142,7 +151,7 @@ class GameControls:
             if not self.configure():
                 return
         try:
-            self.before = set(windows())
+            self.before = set(windows(launching=True))
         except OSError as exc:
             self.state(False, str(exc))
             return
@@ -160,31 +169,40 @@ class GameControls:
         except OSError as exc:
             self.state(False, "已启动 {} 次，后续启动已停止。{}".format(done, exc))
             return
-        done += 1
-        self.state(True, "已发送启动请求 {}/{}".format(done, total))
-        if done < total:
-            self.header.after(1500, self.start_one, done)
-        else:
+        self.state(True, f"正在等待第 {done+1}/{total} 个游戏窗口…")
+        self.header.after(200, self.wait_for_window, done + 1, 50)
+
+    def wait_for_window(self, sent, remaining):
+        try:
+            opened = set(windows(launching=True)) - self.before
+        except OSError as exc:
+            self.state(False, str(exc))
+            return
+        total = self.data["count"]
+        if len(opened) >= total or sent == total:
             self.header.after(1500, self.arrange, 40)
+        elif len(opened) >= sent or remaining <= 1:
+            self.header.after(1000, self.start_one, sent)
+        else:
+            self.header.after(200, self.wait_for_window, sent, remaining - 1)
 
     def arrange(self, retries):
         total = self.data["count"]
         try:
-            new = {h: p for h, p in windows().items() if h not in self.before
-                   and (not self.data.get("client") or self.data["client"] == p)}
+            new = {h: p for h, p in windows(launching=True).items() if h not in self.before}
         except OSError as exc:
             self.state(False, str(exc))
             return
-        if len(new) > total or len(set(new.values())) > 1:
-            self.state(False, "发现额外游戏窗口，已跳过平铺。")
-        elif len(new) < total and retries:
+        if retries and (len(new) != total or len(set(new.values())) > 1):
             self.state(True, f"正在等待游戏窗口 {len(new)}/{total}…")
             self.header.after(750, self.arrange, retries - 1)
+        elif len(new) > total or len(set(new.values())) > 1:
+            self.state(False, "发现额外游戏窗口，已跳过平铺。")
         elif len(new) > 1:
             placed = tile(new)
             self.state(False, f"已请求平铺 {placed}/{total} 个新窗口，请扫码登录。")
         else:
-            self.state(False, f"已检测到 {len(new)}/{total} 个新窗口，请检查游戏启动情况。")
+            self.state(False, f"已检测到 {len(new)}/{total} 个新窗口，请检查启动设置，确认所选程序可手动重复打开独立窗口。")
 
     def quit_games(self):
         if self.busy or sys.platform != "win32":
@@ -274,7 +292,7 @@ def tile(targets):
     placed = 0
     cells = layout((area.left, area.top, area.right, area.bottom), len(targets))
     for (hwnd, path), cell in zip(targets.items(), cells):
-        if identity(hwnd) != path:
+        if identity(hwnd, launching=True) != path:
             continue
         handle = wintypes.HWND(hwnd)
         if user.IsIconic(handle) or user.IsZoomed(handle):
