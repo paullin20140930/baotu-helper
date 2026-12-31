@@ -46,6 +46,29 @@ def bounds(user, handle):
         return rect.left, rect.top, rect.right, rect.bottom
 
 
+def click_button(user, hwnd, client, identity, box, point):
+    """Use physical screen coordinates throughout, including on secondary screens."""
+    x, y = box[0] + point[0], box[1] + point[1]
+    def still_target():
+        child = user.WindowFromPoint(wintypes.POINT(x, y))
+        return (child and user.GetAncestor(wintypes.HWND(child), 2) == hwnd
+                and user.GetForegroundWindow() == hwnd and identity(hwnd) == client
+                and bounds(user, wintypes.HWND(hwnd)) == box)
+    if not still_target() or not user.SetCursorPos(x, y):
+        return False
+    time.sleep(.09)
+    actual = wintypes.POINT()
+    if (not user.GetCursorPos(ctypes.byref(actual)) or (actual.x, actual.y) != (x, y)
+            or user.GetAsyncKeyState(1) & 0x8000 or not still_target()):
+        return False
+    user.mouse_event(0x0002, 0, 0, 0, 0)
+    try:
+        time.sleep(.055)
+    finally:
+        user.mouse_event(0x0004, 0, 0, 0, 0)
+    return True
+
+
 def confirm(hwnd, client, identity, engine):
     from PIL import ImageGrab, ImageChops
     import numpy as np
@@ -70,18 +93,9 @@ def confirm(hwnd, client, identity, engine):
         if not point:
             continue
         x, y = point
-        screen = wintypes.POINT(box[0] + x, box[1] + y)
         patch = (x-15, y-5, x+15, y+5)
         current = ImageGrab.grab(bbox=tuple(v + box[i % 2] for i, v in enumerate(patch)),
                                  all_screens=True)
         if ImageChops.difference(image.crop(patch), current).getbbox():
             return
-        child = wintypes.HWND(user.WindowFromPoint(screen))
-        if (not child.value or user.GetAncestor(child, 2) != hwnd
-                or identity(hwnd) != client or user.GetForegroundWindow() != hwnd
-                or bounds(user, handle) != box or not user.ScreenToClient(child, ctypes.byref(screen))):
-            return
-        coords = (screen.y << 16) | (screen.x & 0xffff)
-        if user.PostMessageW(child, 0x0201, 1, coords):  # WM_LBUTTONDOWN
-            return bool(user.PostMessageW(child, 0x0202, 0, coords))
-        return
+        return click_button(user, hwnd, client, identity, box, point)

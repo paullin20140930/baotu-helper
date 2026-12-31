@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from mhxy import game
-from mhxy.game_exit import exit_point
+from mhxy.game_exit import exit_point, click_button
 
 
 @patch("mhxy.game.ttk.Combobox", Mock())
@@ -110,3 +110,26 @@ class GameTests(unittest.TestCase):
                 game, "executable", return_value=r"C:\game\MyLauncher_x64r.exe"):
             self.assertIsNone(game.identity(123))
             self.assertTrue(game.identity(123, launching=True))
+
+    @patch("mhxy.game_exit.time.sleep")
+    @patch("mhxy.game_exit.bounds", return_value=(-1100, 40, -200, 640))
+    def test_physical_click_rechecks_foreground_and_cursor(self, bounds, sleep):
+        user = Mock()
+        user.WindowFromPoint.return_value = 44
+        user.GetAncestor.return_value = user.GetForegroundWindow.return_value = 22
+        user.GetAsyncKeyState.return_value = 0
+        def cursor(ptr):
+            ptr._obj.x, ptr._obj.y = -555, 533
+            return 1
+        user.GetCursorPos.side_effect = cursor
+        args = user, 22, "game", lambda _: "game", bounds.return_value, (545,493)
+        self.assertTrue(click_button(*args))
+        user.SetCursorPos.assert_called_once_with(-555, 533)
+        self.assertEqual([c.args[0] for c in user.mouse_event.call_args_list], [2,4])
+        user.mouse_event.reset_mock()
+        user.GetForegroundWindow.side_effect = [22, 55]
+        self.assertFalse(click_button(*args))
+        user.GetForegroundWindow.side_effect = None
+        user.GetCursorPos.side_effect = lambda p: 1
+        self.assertFalse(click_button(*args))
+        user.mouse_event.assert_not_called()
