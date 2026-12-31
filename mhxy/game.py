@@ -891,8 +891,7 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
                 if count not in (previous, previous-1):
                     break
                 if count == previous-1:
-                    if current[1] != previous_tabs[:-1]:
-                        break
+                    # Remaining labels can reflow after a close; require a stable complete row.
                     state = current, caption(hwnd)
                     if state == last:
                         return state
@@ -953,6 +952,17 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
             return
         row, title = next_state
         log("Tab 退出", f"{count} → {count-1}")
+        time.sleep(.5)
+        if not same_window() or user.GetForegroundWindow() != hwnd:
+            log("停止", "下一 Tab 刷新后身份或焦点变化")
+            return
+        box = bounds(user, handle)
+        title = caption(hwnd)
+        row = strip(initial=True)
+        if not row or len(row[1]) != count-1:
+            log("停止", "刷新后 Tab 数量不匹配")
+            return
+        log("重新识别", f"box={box}, tabs={row[1]}")
 
 
 def close_clients(selected, client, debug=None):
@@ -960,21 +970,63 @@ def close_clients(selected, client, debug=None):
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = user.WindowFromPoint.restype = wintypes.HWND
     user.GetAncestor.restype = wintypes.HWND
-    for index, (hwnd, target) in enumerate(selected.items()):
-        path, pid, title = target
-        def log(key, detail):
-            if debug: debug.record(f"退出 {hwnd} {key}", detail)
-        try:
-            log("目标", f"PID={pid}, title={title!r}, path={path!r}")
-            if path == client and pid:
+    # Freeze the original selection. Never add HWNDs from a new enumeration.
+    pending = dict(selected)
+    idle_rounds = 0
+    def report(key, detail):
+        if debug:
+            debug.record(key, detail)
+    report("退出白名单", repr(pending))
+    for round_no in range(1, 7):
+        progress = False
+        report("退出轮次", f"{round_no}/6, 剩余目标={list(pending)}")
+        for hwnd, target in list(pending.items()):
+            path, pid, original_title = target
+            def log(key, detail):
+                nonlocal progress
+                if key == "Tab 退出":
+                    progress = True
+                report(f"退出 {hwnd} {key}", detail)
+            try:
+                if (not user.IsWindow(wintypes.HWND(hwnd)) or window_pid(hwnd) != pid):
+                    pending.pop(hwnd, None)
+                    progress = True
+                    log("移除目标", "原句柄消失或 PID 变化，不再操作")
+                    continue
+                if path != client or not pid or identity(hwnd) != path:
+                    log("跳过", "原目标路径或可见身份未确认")
+                    continue
+                # The title may legitimately change after a tab closes.
+                # Refresh it only for the original HWND/PID/path combination.
+                title = caption(hwnd)
+                if window_pid(hwnd) != pid or identity(hwnd) != path:
+                    log("跳过", "刷新标题期间身份变化")
+                    continue
+                log("目标", f"PID={pid}, title={title!r}, path={path!r}, round={round_no}")
                 requested = _close_window(user, hwnd, client, pid, title, debug, log)
-                if requested and index + 1 < len(selected):
+                if requested:
                     _wait_between_windows(user, hwnd, target, client, debug, log)
-        except _ExitInterrupted as exc:
-            log("停止", str(exc))
-        except Exception:
-            log("异常", traceback.format_exc().strip())
-            logging.exception("无法自动确认游戏退出")
+            except _ExitInterrupted as exc:
+                log("停止", str(exc))
+            except Exception:
+                log("异常", traceback.format_exc().strip())
+                logging.exception("无法自动确认游戏退出")
+            finally:
+                # Retire destroyed/replaced handles permanently, even if reused later.
+                if not user.IsWindow(wintypes.HWND(hwnd)) or window_pid(hwnd) != pid:
+                    pending.pop(hwnd, None)
+                    progress = True
+        if not pending:
+            report("退出重试结束", "原始目标均已消失或身份变化")
+            break
+        idle_rounds = 0 if progress else idle_rounds + 1
+        if idle_rounds >= 2:
+            report("退出重试结束", "连续两轮无已验证进展")
+            break
+        if round_no < 6:
+            time.sleep(.8)
+    else:
+        report("退出重试结束", "达到六轮上限")
 
 
 def layout(area, count):
