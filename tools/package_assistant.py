@@ -2,6 +2,8 @@
 from pathlib import Path
 from hashlib import sha256
 import re
+import shutil
+import argparse
 import tarfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -11,13 +13,48 @@ BUILD = DIST / "suite-build"
 OUTPUT = DIST / "MHXY-Win7-x64.zip"
 
 
-def build():
+RUNTIME = BUILD / "runtime.zip"
+
+
+def prepare_runtime():
+    """Only the verified CPython archive and locked wheels go in the cache."""
+    tmp = RUNTIME.with_suffix(".tmp")
+    with ZipFile(tmp, "w", ZIP_DEFLATED, compresslevel=6) as out:
+        def put(name, data):
+            out.writestr("MHXY/" + name, data)
+
+        with tarfile.open(BUILD / "python.tar.gz") as py:
+            for member in py:
+                name = member.name
+                if not member.isfile() or "__pycache__" in name or name.startswith((
+                    "python/Lib/site-packages/", "python/Lib/ensurepip/", "python/Lib/test/",
+                    "python/include/", "python/libs/", "python/Scripts/")):
+                    continue
+                put(name, py.extractfile(member).read())
+        # Only include verified versions, even if a previous build left old wheels.
+        available = {sha256(p.read_bytes()).hexdigest(): p for p in BUILD.glob("*.whl")}
+        for line in (ROOT / "windows/requirements.lock").read_text().splitlines():
+            requirement, digest = line.split(" --hash=sha256:")
+            if digest not in available:
+                raise ValueError(f"Missing or invalid wheel: {requirement}")
+            path = available[digest]
+            with ZipFile(path) as wheel:
+                for name in wheel.namelist():
+                    if not name.endswith("/") and ".data/" not in name:
+                        put("python/Lib/site-packages/" + name, wheel.read(name))
+    tmp.replace(RUNTIME)
+
+
+def build(reuse_runtime=False):
     launcher = (BUILD / "Assistant.exe").read_bytes()
     manifest = (ROOT / "windows/launcher.manifest").read_bytes().strip()
     if b'level="requireAdministrator"' not in manifest or manifest not in launcher:
         raise ValueError("Windows launcher manifest is stale. Run sh windows/build.sh before packaging.")
+    if not reuse_runtime:
+        prepare_runtime()
     tmp = OUTPUT.with_suffix(".tmp")
-    with ZipFile(tmp, "w", ZIP_DEFLATED, compresslevel=6) as out:
+    shutil.copyfile(RUNTIME, tmp)
+    with ZipFile(tmp, "a", ZIP_DEFLATED, compresslevel=6) as out:
         def put(name, data):
             out.writestr("MHXY/" + name, data)
         put("梦幻助手.exe", launcher)
@@ -39,25 +76,6 @@ def build():
         with ZipFile(DIST / "Hotkeys-Win7.zip") as hk:
             for name in ("runtime/AutoHotkey64.exe", "runtime/license.txt", "SOURCE.txt"):
                 put("hotkeys/" + Path(name).name, hk.read(name))
-        with tarfile.open(BUILD / "python.tar.gz") as py:
-            for member in py:
-                name = member.name
-                if not member.isfile() or "__pycache__" in name or name.startswith((
-                    "python/Lib/site-packages/", "python/Lib/ensurepip/", "python/Lib/test/",
-                    "python/include/", "python/libs/", "python/Scripts/")):
-                    continue
-                put(name, py.extractfile(member).read())
-        # Only include verified versions, even if a previous build left old wheels.
-        available = {sha256(p.read_bytes()).hexdigest(): p for p in BUILD.glob("*.whl")}
-        for line in (ROOT / "windows/requirements.lock").read_text().splitlines():
-            requirement, digest = line.split(" --hash=sha256:")
-            if digest not in available:
-                raise ValueError(f"Missing or invalid wheel: {requirement}")
-            path = available[digest]
-            with ZipFile(path) as wheel:
-                for name in wheel.namelist():
-                    if not name.endswith("/") and ".data/" not in name:
-                        put("python/Lib/site-packages/" + name, wheel.read(name))
         # Keep the portable guide readable offline, in the same order as the homepage.
         home = (ROOT / "README.md").read_text(encoding="utf-8")
         pages = [home]
@@ -74,4 +92,7 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reuse-runtime", action="store_true",
+                        help="Only for CI with an exact cache hit on runtime inputs")
+    build(parser.parse_args().reuse_runtime)

@@ -21,6 +21,18 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /windows/
+            /mhxy/
+            /docs/
+            /tools/
+            /tests/fixtures/market/
+            /dist/Hotkeys-Win7.zip
+            /README.md
+            /app.pyw
+            /*.ahk
+          sparse-checkout-cone-mode: false
       - id: version
         run: |
           version=$(cat windows/VERSION)
@@ -29,11 +41,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: sh windows/prepare.sh
+      - name: Restore Windows runtime and launcher
+        uses: actions/cache@v4
+        id: runtime
+        with:
+          path: |
+            dist/suite-build/runtime.zip
+            dist/suite-build/Assistant.exe
+          key: win7-x64-v1-${{ hashFiles('windows/prepare.sh', 'windows/build.sh', 'windows/requirements.lock', 'windows/launcher.*', 'windows/assistant.ico', 'tools/package_assistant.py') }}
+      - name: Prepare verified dependencies and build from scratch
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: sh windows/prepare.sh
+      - name: Package current sources with cached runtime
+        if: steps.runtime.outputs.cache-hit == 'true'
+        run: python tools/package_assistant.py --reuse-runtime
+      - run: cp windows/smoke.py dist/smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: assistant
-          path: dist/MHXY-Win7-x64.zip
+          path: |
+            dist/MHXY-Win7-x64.zip
+            dist/smoke.py
           if-no-files-found: error
           compression-level: 0
 
@@ -42,14 +70,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: assistant
       - name: Check packaged desktop pages, OCR and AutoHotkey
         run: |
-          Expand-Archive MHXY-Win7-x64.zip -DestinationPath test-app
-          Copy-Item windows/smoke.py test-app/MHXY
+          [System.IO.Compression.ZipFile]::ExtractToDirectory("$PWD/MHXY-Win7-x64.zip", "$PWD/test-app")
+          Copy-Item smoke.py test-app/MHXY
           Set-Location test-app/MHXY
           .\python\python.exe -E -s -B smoke.py
 

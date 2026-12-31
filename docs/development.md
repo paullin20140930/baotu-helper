@@ -40,7 +40,13 @@ pip install mss pillow numpy pynput rapidocr-onnxruntime
 
 将 `windows/VERSION` 中的版本号更新为新的三段数字（例如 `1.0.1`），随代码一起推送到 `main`。普通代码推送不会创建版本。集成版 ZIP 不提交到 Git。
 
-[Windows assistant release](https://github.com/paullin20140930/baotu-helper/actions/workflows/assistant.yml) 会构建便携包，在 Windows 上打开五个页面并检查 OCR 和快捷键自检，成功后将同一份 ZIP 发布到 GitHub Releases。需要启用 GitHub Actions 并允许发布任务写入仓库内容。失败后可在 Actions 页面重新运行或从 main 手动触发，不会覆盖已发布版本。
+[Windows assistant release](https://github.com/paullin20140930/baotu-helper/actions/workflows/assistant.yml) 会构建便携包，在 Windows 上打开六个功能页面并检查 OCR 和快捷键自检，成功后将同一份 ZIP 发布到 GitHub Releases。需要启用 GitHub Actions 并允许发布任务写入仓库内容。失败后可在 Actions 页面重新运行或从 main 手动触发，不会覆盖已发布版本。
+
+### 发布缓存
+
+首次构建会校验依赖并缓存 Python 运行环境和启动器。修改依赖锁文件、构建脚本、启动器源码、图标或打包脚本后会重新构建。每次都从当前提交读取应用代码、版本、识别模板和说明文档。Windows 测试任务使用同次构建上传的测试脚本，只有测试通过的 ZIP 才会发布。
+
+本地运行 `sh windows/prepare.sh` 默认完整构建。如果需要强制刷新 GitHub 缓存，可在工作流中递增缓存键的版本前缀。
 
 ### 更新测试
 
