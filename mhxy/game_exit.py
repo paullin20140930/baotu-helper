@@ -149,7 +149,7 @@ def bounds(user, handle):
         return rect.left, rect.top, rect.right, rect.bottom
 
 
-def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None):
+def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
     def fail(reason):
@@ -182,7 +182,7 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
     if audit: audit(f"移动鼠标 local={point}, screen={(x,y)}")
     if not user.SetCursorPos(x, y):
         return fail("SetCursorPos 失败")
-    time.sleep(.09)
+    time.sleep(.2 if exit_click else .09)
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
         return fail("GetCursorPos 失败")
@@ -203,10 +203,15 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
         return fail(reason)
     user.mouse_event(0x0002, 0, 0, 0, 0)
     try:
-        time.sleep(.055)
+        if exit_click and audit:
+            audit(f"鼠标左键 DOWN screen={(x, y)}")
+        time.sleep(.1 if exit_click else .055)
     finally:
         user.mouse_event(0x0004, 0, 0, 0, 0)
-    if audit: audit("已发送鼠标左键 DOWN/UP（不代表游戏已退出）")
+        if exit_click and audit:
+            audit(f"鼠标左键 UP screen={(x, y)}")
+    if audit and not exit_click:
+        audit("已发送鼠标左键 DOWN/UP（不代表游戏已退出）")
     return True
 
 
@@ -214,7 +219,10 @@ def confirm(hwnd, client, identity, engine, debug=None):
     from PIL import ImageGrab, ImageChops
 
     def report(key, detail):
-        if debug: debug.record(f"退出 {hwnd} {key}", detail)
+        if debug:
+            debug.record(f"退出 {hwnd} {key}", detail)
+        elif key in ("点击校验", "结果", "停止"):
+            logging.info("退出 %s %s %s", hwnd, key, detail)
     def capture(label, image, point=None):
         if debug: debug.snapshot(hwnd, label, image, point)
 
@@ -226,11 +234,18 @@ def confirm(hwnd, client, identity, engine, debug=None):
         user.ShowWindowAsync(handle, 9)
     result = user.SetForegroundWindow(handle)
     report("前置", f"返回={result}, foreground={user.GetForegroundWindow()}")
-    for attempt in range(1, 3):
-        time.sleep(.55)
+    clicks = 0
+    previous_box = None
+    # Keep the two initial recognition attempts. A retry is allowed only
+    # after a verified click left the same prompt on the same window.
+    for attempt in range(1, 5):
+        if not clicks:
+            if attempt > 2:
+                break
+            time.sleep(.55)
         current_identity = identity(hwnd)
         foreground = user.GetForegroundWindow()
-        report("识别", f"attempt={attempt}/2, identity={current_identity!r}, foreground={foreground}")
+        report("识别", f"识别轮次={attempt}, 已点击={clicks}, identity={current_identity!r}, foreground={foreground}")
         if current_identity != client or foreground != hwnd:
             report("停止", "身份变化或前台不匹配")
             return False
@@ -238,12 +253,18 @@ def confirm(hwnd, client, identity, engine, debug=None):
         if not box:
             report("停止", "无法获取窗口坐标")
             return False
+        if clicks and box != previous_box:
+            report("停止", "重试前窗口位置变化")
+            return False
         image = ImageGrab.grab(bbox=box, all_screens=True)
         report("截图", f"box={box}, size={image.size}")
         point = exit_template_point(image, (lambda d: report("模板", d)) if debug else None)
         capture(f"attempt{attempt}_before", image, point)
         if point is None:
             report("拒绝点击", "模板未通过，不使用推算坐标")
+            if clicks:
+                report("结果", "重试时已无法确认退出弹窗，停止点击")
+                return False
             continue
         if identity(hwnd) != client or user.GetForegroundWindow() != hwnd or bounds(user, handle) != box:
             report("停止", "像素复核前窗口身份、焦点或位置变化")
@@ -258,39 +279,40 @@ def confirm(hwnd, client, identity, engine, debug=None):
             report("拒绝点击", f"按钮像素校验失败 diff_bbox={diff}, patch={patch}")
             capture(f"attempt{attempt}_patch_before", original)
             capture(f"attempt{attempt}_patch_current", current)
+            if clicks:
+                return False
             continue
         report("像素校验", f"通过 patch={patch}, local={point}, screen={(box[0]+x, box[1]+y)}")
         click_events = []
         try:
             clicked = click_button(user, hwnd, client, identity, box, point,
                                    diagnostic=logging.warning,
-                                   audit=click_events.append if debug else None)
+                                   audit=click_events.append, exit_click=True)
         finally:
             # Buffer while checking/clicking so filesystem I/O cannot delay those checks.
             for event in click_events:
-                report("点击校验", event)
+                report("点击校验", f"第 {clicks+1} 次：{event}")
         if not clicked:
             report("停止", "click_button 返回 False")
             return False
-        for sample in range(1, 6):
-            time.sleep(.25)
-            exists = bool(user.IsWindow(handle))
-            current_identity = identity(hwnd) if exists else None
-            report("退出验证", f"sample={sample}/5, exists={exists}, identity={current_identity!r}")
-            if not exists or current_identity != client:
-                report("结果", "原窗口消失或身份变化；不再点击")
-                return True
-            foreground, current_box = user.GetForegroundWindow(), bounds(user, handle)
-            if foreground != hwnd or current_box != box:
-                report("停止", f"退出验证期间焦点或位置变化 foreground={foreground}, box={current_box}")
-                break
-            after = ImageGrab.grab(bbox=box, all_screens=True)
-            after_point = exit_template_point(after, (lambda d: report("退出后模板", d)) if debug else None)
-            capture(f"after_{sample}", after, after_point)
-            if after_point is None:
-                report("结果", "退出弹窗模板已消失（窗口是否关闭由上层验证）")
-                return True
-        report("结果", "退出未确认；不重复点击")
-        return False
+        clicks += 1
+        previous_box = box
+        time.sleep(.5)
+        if not user.IsWindow(handle):
+            report("结果", f"第 {clicks} 次点击后原窗口已关闭")
+            return True
+        if identity(hwnd) != client or user.GetForegroundWindow() != hwnd or bounds(user, handle) != box:
+            report("结果", f"第 {clicks} 次点击后窗口身份、焦点或位置变化，停止验证")
+            return False
+        after = ImageGrab.grab(bbox=box, all_screens=True)
+        after_point = exit_template_point(after, (lambda d: report("退出后模板", d)) if debug else None)
+        capture(f"after_{clicks}", after, after_point)
+        if after_point is None:
+            report("结果", f"第 {clicks} 次点击后退出弹窗已消失")
+            return True
+        if clicks >= 3:
+            report("结果", "第 3 次点击后退出弹窗仍存在，已达重试上限")
+            return False
+        report("结果", f"第 {clicks} 次点击后退出弹窗仍存在，重新识别")
     report("结果", "两次识别均未完成点击")
     return False
