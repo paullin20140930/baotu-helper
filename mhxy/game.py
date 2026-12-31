@@ -731,16 +731,20 @@ class GameControls:
         dialog.wait_window()
         return result
 
-    def check_exit(self, worker, selected, client, debug):
+    def check_exit(self, worker, selected, client, debug, deadline=None):
         if worker.is_alive():
             self.header.after(250, self.check_exit, worker, selected, client, debug)
             return
         user = ctypes.windll.user32
-        closed = 0
+        if deadline is None:
+            deadline = time.monotonic() + 5
+        remaining = {hwnd for hwnd in selected if user.IsWindow(wintypes.HWND(hwnd))}
+        if remaining and time.monotonic() < deadline:
+            self.header.after(250, self.check_exit, worker, selected, client, debug, deadline)
+            return
+        closed = len(selected) - len(remaining)
         for hwnd in selected:
-            exists = bool(user.IsWindow(wintypes.HWND(hwnd)))
-            closed += not exists
-            debug.record("退出最终验证", f"HWND={hwnd}, exists={exists}")
+            debug.record("退出最终验证", f"HWND={hwnd}, exists={hwnd in remaining}")
         debug.record("退出结束", f"已关闭 {closed}/{len(selected)}；详情：{debug.folder}")
         self.state(False, f"已关闭 {closed}/{len(selected)} 个游戏窗口。" +
                    ("请查看运行日志中的退出原因，或手动确认剩余窗口。" if closed < len(selected) else ""))
@@ -806,7 +810,6 @@ def close_clients(selected, client, debug=None):
         except Exception:
             log("异常", traceback.format_exc().strip())
             logging.exception("无法自动确认游戏退出")
-    time.sleep(1)
 
 
 def layout(area, count):
