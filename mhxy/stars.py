@@ -12,6 +12,7 @@ NAMES = """角木蛟 亢金龙 氐土貉 房日兔 心月狐 尾火虎 箕水豹
 
 
 def identify(text):
+    text = text.replace("目鸡", "日鸡").replace("自鸡", "日鸡")
     matches = [n for n in NAMES if len(text) == 3 and sum(a == b for a,b in zip(n,text)) >= 2]
     return matches[0] if len(matches) == 1 else None
 
@@ -23,8 +24,8 @@ def blue(rgb):
 class Stars:
     def __init__(self):
         with np.load(Path(__file__).with_name("stars.npz")) as data:
-            shape = data["shape"]
-        self.templates = (shape, cv2.flip(shape, 1))
+            shapes = data["shapes"]
+        self.templates = [t for shape in shapes for t in (shape, cv2.flip(shape, 1))]
         self.engine = None
         self.cache = {}
 
@@ -32,7 +33,8 @@ class Stars:
         if min(rgb.shape[:2]) < 100:
             return
         mask = cv2.resize(blue(rgb), None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
-        scores = np.maximum(*(cv2.matchTemplate(mask, t, cv2.TM_CCOEFF_NORMED) for t in self.templates))
+        scores = np.maximum.reduce([cv2.matchTemplate(mask, t, cv2.TM_CCOEFF_NORMED)
+                                    for t in self.templates])
         peaks = (scores >= .55) & (scores == cv2.dilate(scores, np.ones((21,21), np.uint8)))
         for j,i in zip(*np.where(peaks)):
             x,y = int(i)*2+7, int(j)*2+84

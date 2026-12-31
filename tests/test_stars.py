@@ -39,3 +39,12 @@ class StarTests(unittest.TestCase):
         reader.update(chat[:140], kinds, when, 0)
         self.assertEqual(reader.update(chat, kinds, when, 1), [(KING, ("女娲神迹",))])
         self.assertEqual(reader.update(chat, kinds, when, 2), [])
+
+    def test_blue_backgrounds(self):
+        detector = Tiandi(False, False, True)
+        for file, name in [("crow.jpg", "毕月乌"), ("rooster.jpg", "昴日鸡")]:
+            frame = np.array(Image.open(ROOT / file))
+            for offset in (0, 1):
+                with self.subTest(file=file, offset=offset):
+                    self.assertEqual(len(detector.detect(frame[offset:, offset:])), 1)
+                    self.assertEqual(detector.names, [name])
