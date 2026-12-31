@@ -801,7 +801,16 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
         if stop.is_set() or time.monotonic() >= deadline:
             raise RuntimeError('已停止或等待超时')
     def clients():
-        return {h:p for h,p in launch_windows(before,launcher,log).items() if PureWindowsPath(p).stem.lower() == 'mhtab' and TITLE.fullmatch(caption(h).strip())}
+        found = {}
+        for h,p in launch_windows(before,launcher,log).items():
+            if PureWindowsPath(p).stem.lower() != 'mhtab' or not TITLE.fullmatch(caption(h).strip()):
+                continue
+            box = bounds(user,wintypes.HWND(h))
+            if not box or box[2]-box[0]<600 or box[3]-box[1]<450:
+                if log: log.record('忽略临时窗口',f'HWND={h}, box={box}')
+                continue
+            found[h]=p
+        return found
     def capture(h,p):
         check()
         handle=wintypes.HWND(h)
@@ -832,9 +841,12 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
             if found: return next(iter(found.items()))
             for h,p in launch_windows(before,launcher,log).items():
                 key,candidates=before.candidates.get(h, (('window',h),[(h,p)]))
-                if key[0]!='launcher' or key in sent: continue
+                if key[0]!='launcher' or key in sent or window_pid(h) in sent: continue
                 result=advance_login(h,p,engine,stop,set(),launcher,before,log,launcher_only=True,allow_ocr=False)
-                if result=='登录': sent.add(key)
+                if result=='登录':
+                    sent.add(key); sent.add(window_pid(h))
+                    if log: log.record('启动器登录完成',f'PID={window_pid(h)}, HWND={h}')
+                    break
                 elif result and result.startswith('切换登录窗口:'): before.preferred[key]=int(result.split(':')[1])
             return None
         h,p=wait_for(first)
@@ -860,7 +872,7 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
                 refresh()
                 current_box=bounds(user,wintypes.HWND(h))
                 if current_box!=box: raise RuntimeError('连点期间窗口位置变化')
-                click(h,p,box,plus); stop.wait(.10)
+                click(h,p,box,plus); stop.wait(.25)
             wait_for(lambda: len(strip()[2])==total)
             messages.put(f'已创建 {total}/{total} 个 Tab')
         for i in range(total):
@@ -885,7 +897,7 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
         # Move the original window away from the desktop edge if necessary is deliberately
         # not automatic: require a safe visible drop point outside the source window.
         area=wintypes.RECT(); user.SystemParametersInfoW(48,0,ctypes.byref(area),0)
-        for n in range(total,1,-1):
+        def drag(n):
             box,plus,closes=strip()
             if len(closes)!=n: raise RuntimeError('拆分前 Tab 数量不符')
             x,y=closes[-1]; left=closes[-2][0]+10
@@ -893,7 +905,8 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
             options=[(box[2]+70,sy+100),(box[0]-70,sy+100),(sx,box[3]+70),(sx,box[1]-70)]
             dest=next(((a,b) for a,b in options if area.left+10<a<area.right-10 and area.top+10<b<area.bottom-10),None)
             if not dest: raise RuntimeError('窗口周围没有安全拖出空间，请手动拆分')
-            old=set(clients()); check()
+            check()
+            if log: log.record("开始拖动",f"HWND={h}, 起点=({sx},{sy}), 终点={dest}, Tabs={n}")
             child=user.WindowFromPoint(wintypes.POINT(sx,sy))
             if not child or user.GetAncestor(wintypes.HWND(child),2)!=h or user.GetForegroundWindow()!=h or user.GetAsyncKeyState(1)&0x8000: raise RuntimeError('拖动安全校验失败')
             if not user.SetCursorPos(sx,sy): raise RuntimeError('鼠标定位失败')
@@ -902,11 +915,37 @@ def wait_tabs(before, total, stop, messages, launcher=None, log=None):
             if abs(actual.x-sx)>2 or abs(actual.y-sy)>2 or user.GetForegroundWindow()!=h: raise RuntimeError('鼠标位置变化')
             user.mouse_event(2,0,0,0,0)
             try:
-                for j in range(1,13):
-                    check(); user.SetCursorPos(round(sx+(dest[0]-sx)*j/12),round(sy+(dest[1]-sy)*j/12)); stop.wait(.035)
-                stop.wait(.15)
+                stop.wait(.2); check()
+                for j in range(1,21):
+                    check(); user.SetCursorPos(round(sx+(dest[0]-sx)*j/20),round(sy+(dest[1]-sy)*j/20)); stop.wait(.04)
+                stop.wait(.3)
             finally: user.mouse_event(4,0,0,0,0)
-            wait_for(lambda: len(set(clients())-old)==1)
+        for n in range(total,1,-1):
+            old=set(clients())
+            if len(old)!=total-n+1: raise RuntimeError('拆分前独立窗口数量不符')
+            success=False
+            for attempt in range(3):
+                drag(n)
+                until=time.monotonic()+5
+                stable=None; since=0
+                while time.monotonic()<until:
+                    check(); current=set(clients())
+                    if old.issubset(current) and len(current-old)==1:
+                        if current!=stable: stable=current; since=time.monotonic()
+                        elif time.monotonic()-since>=.35:
+                            box,plus,closes=strip()
+                            if len(closes)==n-1 and set(clients())==current:
+                                success=True
+                                if log: log.record('拆分确认',f'新增 HWND={current-old}, 剩余 Tabs={len(closes)}')
+                                break
+                    else: stable=None
+                    stop.wait(.15)
+                if success: break
+                current=set(clients()); box,plus,closes=strip()
+                if log: log.record('拆分未确认',f'尝试={attempt+1}, HWND={current}, Tabs={len(closes)}')
+                if current!=old or len(closes)!=n:
+                    raise RuntimeError('拆分状态不明确，停止以避免重复拖动')
+            if not success: raise RuntimeError('拖动重试后仍未拆分')
             messages.put(f'已拆分 {total-n+1}/{total-1}')
         found=clients()
         if len(found)!=total: raise RuntimeError('独立窗口数量不符')
