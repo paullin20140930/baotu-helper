@@ -94,7 +94,7 @@ class Floating:
         market = app.pages["摆摊"][1] if app.active == "摆摊" else None
         page = app.pages["梦魇夜叉"][1] if app.active == "梦魇夜叉" else None
         monitoring = page and page.target is not None
-        status = ("夜叉监控中" if page.area else "夜叉等待游戏前台") if monitoring else None
+        status = ("夜叉监控中" if page.area else "夜叉场景等待前台") if monitoring else None
         notice = page.notice_text if monitoring and time.monotonic() < page.notice_until else None
         state = (hot.status.cget("text") if hot else None,
                  bool(market.watcher) if market else None, status, notice, app.spawns.display())

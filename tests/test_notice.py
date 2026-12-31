@@ -109,7 +109,7 @@ class SceneTests(unittest.TestCase):
         stop, events, scene = Mock(), Queue(), SceneWindow()
         stop.is_set.side_effect = [False, False, True]
         with patch.dict("sys.modules", mss=MagicMock()), patch("mhxy.yacha_desktop.create_engine"), \
-                patch("mhxy.yacha_desktop.region", return_value=(1, 1, 800, 600)), \
+                patch("mhxy.yacha_desktop.chat_region", return_value=(1, 1, 800, 600)), \
                 patch("mhxy.yacha_desktop.chat_area"), patch("mhxy.yacha_desktop.chat_frames"), \
                 patch("mhxy.yacha_desktop.Notices") as reader:
             reader.return_value.update.side_effect = [[], ["花果山"]]
@@ -156,3 +156,28 @@ class ChatFrameTests(unittest.TestCase):
             clock.return_value = 10.1
             frames.grab(screen, 2, box)
             self.assertEqual(screen.grab.call_count, 3)
+
+
+class BackgroundChatTests(unittest.TestCase):
+    @patch("mhxy.yacha_desktop.foreground", return_value=(8, 12))
+    @patch("mhxy.yacha_desktop.ctypes.windll", create=True)
+    def test_chat_only_in_background(self, dll, foreground):
+        from mhxy.yacha_desktop import chat_region, region
+        user = dll.user32
+        user.GetWindowThreadProcessId.side_effect = lambda h, p: setattr(p._obj, "value", 12)
+        user.IsIconic.return_value = False
+
+        def rect(h, p):
+            p._obj.right, p._obj.bottom = 800, 600
+            return True
+
+        user.GetClientRect.side_effect = rect
+        target = (7, 12)
+        self.assertIsNone(region(target))
+        self.assertEqual(chat_region(target), (0, 0, 800, 600))
+        self.assertIsNone(chat_region((7, 13)))
+        user.IsIconic.return_value = True
+        self.assertIsNone(chat_region(target))
+        user.IsIconic.return_value = False
+        user.IsWindowVisible.return_value = False
+        self.assertIsNone(chat_region(target))

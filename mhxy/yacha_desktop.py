@@ -1,4 +1,4 @@
-"""Observe only the selected foreground game window. Never inject input."""
+"""Observe visible chat and foreground scenes in the bound game window. Never inject input."""
 import ctypes
 from ctypes import wintypes
 import os
@@ -33,10 +33,17 @@ def foreground():
 
 
 def region(target):
-    if foreground() != target:
-        return None
+    return chat_region(target) if foreground() == target else None
+
+
+def chat_region(target):
+    """Use the bound client even without focus, but never a recycled HWND."""
     user = ctypes.windll.user32
     hwnd = wintypes.HWND(target[0])
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value or pid.value != target[1] or not user.IsWindowVisible(hwnd):
+        return None
     rect, origin = wintypes.RECT(), wintypes.POINT()
     if not user.GetClientRect(hwnd, ctypes.byref(rect)) or not user.ClientToScreen(hwnd, ctypes.byref(origin)):
         return None
@@ -71,10 +78,10 @@ def watch_chat(stop, events, target, scene):
         notices = Notices(create_engine())
         with mss.mss() as screen:
             while not stop.is_set():
-                area = region(target)
+                area = chat_region(target)
                 if area:
                     rgb = chat_frames.grab(screen, target, chat_area(area))
-                    if region(target) == area:
+                    if chat_region(target) == area:
                         maps = notices.update(rgb, monotonic())
                         if maps:
                             scene.trigger()
@@ -163,7 +170,9 @@ class Yacha:
             label(frame, "场景监控沿用首页的星宿设置。星宿和妖王公告可在首页开关。", 10, MUTED).pack(anchor="w", padx=22)
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
-        label(frame, "开始后请在 3 秒内切回游戏。监控前台游戏窗口，切走自动暂停。", 10, MUTED).pack(anchor="w", padx=22, pady=6)
+        hint = ("切走后仍识别可见的夜叉聊天栏，场景检测仅在绑定窗口处于前台时运行。"
+                if mode == "梦魇夜叉" else "监控前台游戏窗口，切走自动暂停。")
+        label(frame, "开始后请在 3 秒内切回游戏。" + hint, 10, MUTED).pack(anchor="w", padx=22, pady=6)
         self.preview = label(frame, "", 14, MUTED)
         self.preview.pack(expand=True, fill="both", padx=22, pady=12)
         self.leave()
@@ -317,7 +326,7 @@ class Yacha:
                 self.recent.configure(text="公告监控失败：" + event[1])
             elif event[0] == "idle" or region(self.target) != event[1]:
                 self.clear_marks()
-                self.status.configure(text="已暂停 · 切回绑定窗口后自动继续")
+                self.status.configure(text="场景检测暂停 · 切回绑定窗口后自动继续")
             else:
                 _, area, hits, elapsed, names = event
                 self.area = area
