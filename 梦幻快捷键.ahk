@@ -49,7 +49,7 @@ IsGameAltKey(hotkey, alt) {
 
 MarkTyping(hotkey := "", *) {
     global TypingUntil, TypingWindow
-    if IsGameAltKey(hotkey, GetKeyState("Alt")) {
+    if IsGameAltKey(hotkey, GetKeyState("Alt", "P") || GetKeyState("Alt")) {
         if hotkey = 0x44 || hotkey = 0x51
             SoloInput(hotkey)
         ClearRecentInput()
@@ -101,6 +101,14 @@ TextFocused() {
 }
 
 if A_Args.Length && A_Args[1] = "--self-test" {
+    SoloWindow := 123
+    if HotkeyState() != "hero"
+        ExitApp(16)
+    SoloStep := NextSoloStep(0, 1)
+    if HotkeyState() != "pet"
+        ExitApp(17)
+    SoloWindow := 0
+    SoloStep := 0
     for pet in [0x44, 0x51] {
         if NextSoloStep(0, pet) != 0 || NextSoloStep(NextSoloStep(0, 1), pet) != pet
             ExitApp(14)
@@ -158,9 +166,11 @@ SetTimer(() => ToolTip(), -2200)
 SetTimer(UpdateHotkeyStatus, 250)
 
 HotkeyState() {
-    global RunningMode
+    global RunningMode, SoloWindow, SoloStep
     if A_IsSuspended
         return "off"
+    if SoloWindow
+        return SoloStep = 0 ? "hero" : "pet"
     if RunningMode != ""
         return RunningMode
     if RecentInput()
@@ -173,12 +183,13 @@ UpdateHotkeyStatus() {
     static lastState := ""
     static labels := Map("on", "快捷键已开启", "off", "快捷键已关闭",
         "typing", "打字保护中", "focus", "输入框保护中",
+        "hero", "等待人物 F1–F8", "pet", "等待宠物 Alt+D/Q",
         "battle", "正在执行战斗", "team", "正在组队选人")
     state := HotkeyState()
     if state = lastState
         return
     static colors := Map("off", "FF9292", "on", "65EDB2", "typing", "FFD479",
-        "focus", "FFD479", "battle", "83CAFF", "team", "83CAFF")
+        "focus", "FFD479", "hero", "83CAFF", "pet", "83CAFF", "battle", "83CAFF", "team", "83CAFF")
     color := colors[state]
     StatusLabel.SetFont("c" color)
     StatusLabel.Text := labels[state] "  ·  Esc"
@@ -319,89 +330,101 @@ SoloInput(key) {
         SoloStep := NextSoloStep(SoloStep, key)
 }
 
-WaitForSolo(previous, target) {
+OtherClient(origin) {
+    ; WinGetList returns topmost first. Ignore the assistant, chat and task switcher.
+    for hwnd in WinGetList() {
+        try {
+            if IsOtherGame(origin, hwnd, WinGetTitle(hwnd))
+                && WinGetProcessPath(hwnd) = WinGetProcessPath(origin)
+                return hwnd
+        }
+    }
+    return 0
+}
+
+ActivateClient(source, target) {
+    Loop 3 {
+        if ShouldStop() || !WinExist("ahk_id " target)
+            return false
+        if WinActive("ahk_id " target)
+            return true
+        if !WinActive("ahk_id " source)
+            return false
+        WinActivate("ahk_id " target)
+        if WinWaitActive("ahk_id " target,, 0.35)
+            return true
+    }
+    return false
+}
+
+WaitForSolo(target) {
+    global SoloStep
+    started := A_TickCount
+    while A_TickCount - started < 30000 {
+        Sleep(25)
+        if ShouldStop() || !WinActive("ahk_id " target)
+            return false
+        if SoloStep > 1 && !GetKeyState("Alt", "P") && !GetKeyState(Chr(SoloStep), "P")
+            return true
+    }
+    return false
+}
+
+FinishSolo(origin, target, manual) {
     global SoloWindow, SoloStep
     SoloStep := 0
-    SoloWindow := target
+    ; Arm before activation so even an immediate F key is observed.
+    SoloWindow := manual ? target : 0
     try {
-        Loop 1200 {
-            Sleep(25)
-            if ShouldStop() || !WinActive("ahk_id " target) || TextFocused()
-                return
-            if SoloStep <= 1 || GetKeyState("Alt", "P") || GetKeyState(Chr(SoloStep), "P")
-                continue
-            Sleep(100)
-            if !ShouldStop() && WinActive("ahk_id " target) && !TextFocused()
-                && IsOtherGame(target, previous, WinGetTitle(previous))
-                WinActivate("ahk_id " previous)
+        if !ActivateClient(origin, target)
             return
+        if manual {
+            if !WaitForSolo(target)
+                return
+        } else {
+            Loop 2 {
+                Sleep(150)
+                if ShouldStop() || !WinActive("ahk_id " target) || TextFocused()
+                    return
+                Send("!d")
+            }
         }
+        Sleep(150)
+        if !ShouldStop() && WinActive("ahk_id " target)
+            && IsOtherGame(target, origin, WinGetTitle(origin))
+            && WinGetProcessPath(origin) = WinGetProcessPath(target)
+            ActivateClient(target, origin)
     } finally {
         SoloWindow := 0
         SoloStep := 0
     }
 }
 
-AfterSwitch(previous, manual) {
-    Loop 40 {
-        Sleep(25)
-        if ShouldStop()
-            return
-        target := WinExist("A")
-        if !target || target = previous
-            continue
-        try {
-            if manual {
-                if IsOtherGame(previous, target, WinGetTitle(target)) && !TextFocused()
-                    WaitForSolo(previous, target)
-                return
-            }
-            Loop 2 {
-                Sleep(100)
-                if ShouldStop() || !WinActive("ahk_id " target) || TextFocused()
-                    return
-                if !IsOtherGame(previous, target, WinGetTitle(target))
-                    return
-                Send("!d")
-            }
-            Sleep(100)
-            if !ShouldStop() && WinActive("ahk_id " target) && WinExist("ahk_id " previous)
-                Send("!{Tab}")
-        }
-        return
-    }
-}
-
 OperateAll(key) {
-    if !BeginOperation("battle")
+    origin := WinExist("A")
+    if !origin || !IsOtherGame(0, origin, WinGetTitle(origin)) || !BeginOperation("battle")
         return
-
     try {
+        target := OtherClient(origin)
         Loop 4 {
-            if ShouldStop()
+            Loop 2 {
+                if ShouldStop() || !WinActive("ahk_id " origin)
+                    return
+                Send(key)
+                Sleep(100)
+            }
+            if ShouldStop() || !WinActive("ahk_id " origin)
                 return
-
-            Send(key)
-            Sleep(100)
-
-            if ShouldStop()
-                return
-
-            Send(key)
-            Sleep(100)
-
-            if ShouldStop()
-                return
-
             Send("^{Tab}")
             Sleep(150)
         }
-        if ShouldStop()
-            return
-        previous := WinExist("A")
-        Send("!{Tab}")
-        if previous
-            AfterSwitch(previous, key = "!q")
+        if target && !ShouldStop() && WinActive("ahk_id " origin)
+            && IsOtherGame(origin, target, WinGetTitle(target))
+            && WinGetProcessPath(origin) = WinGetProcessPath(target)
+            FinishSolo(origin, target, key = "!q")
+    } catch TargetError {
+        ; A game window closed during the operation. Never send to a replacement.
+        return
     } finally {
         EndOperation()
     }
