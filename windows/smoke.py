@@ -155,7 +155,21 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
             from mhxy.tiandi import Tiandi
 
             assert Tiandi().glyphs["di"].shape == (16, 16)
-            assert yacha.sky.get() and yacha.earth.get()
+            from mhxy.spawn_ui import SKY, DISHA, STAR, KING
+
+            assert yacha.spawns is app.spawns
+            assert app.spawns.scene_filters() == (False, False, False)
+            assert len(yacha.options) == 2
+            # Set variables directly to avoid starting live announcement OCR.
+            for kind in (STAR, KING):
+                app.spawns.flags[kind].set(True)
+            assert yacha.spawns.scene_filters() == (False, False, True)
+            for control, kind in zip(yacha.options, (SKY, DISHA)):
+                assert str(control.cget("variable")) == str(app.spawns.flags[kind])
+                app.spawns.flags[kind].set(True)
+            assert yacha.spawns.scene_filters() == (True, True, True)
+            for flag in app.spawns.flags.values():
+                flag.set(False)
 
         yacha.mark(
             (10, 10, 400, 300),
