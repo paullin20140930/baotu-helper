@@ -103,7 +103,12 @@ def advance_login(hwnd, path, engine, stop, clicked):
         user.ShowWindowAsync(handle, 9)
     if user.GetForegroundWindow() != hwnd:
         user.SetForegroundWindow(handle)
-        if stop.wait(.35) or user.GetForegroundWindow() != hwnd:
+        for _ in range(7):
+            if stop.wait(.05):
+                return None
+            if user.GetForegroundWindow() == hwnd:
+                break
+        else:
             return None
     box = bounds(user, handle)
     if not box or box[2]-box[0] < 320 or box[3]-box[1] < 240:
@@ -155,7 +160,7 @@ def wait_login(before, total, stop, messages):
                     messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
                     return
                 messages.put(f"扫码页 {len(ready)}/{total} · 等待更新或登录，可手动推进。")
-            stop.wait(1)
+            stop.wait(.25)
         messages.put(f"等待超时，已识别 {len(ready)}/{total} 个扫码页，请手动继续。")
     except Exception:
         logging.exception("Login monitoring failed")
@@ -257,9 +262,9 @@ class GameControls:
             return
         total = self.data["count"]
         if len(opened) >= total or sent == total:
-            self.header.after(1500, self.arrange)
+            self.header.after(0, self.arrange)
         elif len(opened) >= sent or remaining <= 1:
-            self.header.after(1000, self.start_one, sent)
+            self.header.after(150, self.start_one, sent)
         else:
             self.header.after(200, self.wait_for_window, sent, remaining - 1)
 

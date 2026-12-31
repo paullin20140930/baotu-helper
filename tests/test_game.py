@@ -105,10 +105,10 @@ class GameTests(unittest.TestCase):
             controls.wait_for_window(1, 2)
             controls.header.after.assert_called_with(200, controls.wait_for_window, 1, 1)
             controls.wait_for_window(1, 1)
-            controls.header.after.assert_called_with(1000, controls.start_one, 1)
+            controls.header.after.assert_called_with(150, controls.start_one, 1)
         with patch.object(game, "windows", return_value={4:"game", 5:"game", 6:"game"}):
             controls.wait_for_window(1, 50)
-            controls.header.after.assert_called_with(1500, controls.arrange)
+            controls.header.after.assert_called_with(0, controls.arrange)
 
     @patch.object(game.ctypes, "windll", create=True)
     def test_launcher_is_not_a_close_target(self, dll):
