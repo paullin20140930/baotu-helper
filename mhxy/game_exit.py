@@ -173,6 +173,12 @@ def exit_cursor_tip(image, point):
     return left + u, top + v
 
 
+def _inside_exit_button(tip, point):
+    # Keep margins inside the 77x23 button even at the smallest template scale (0.6).
+    return (tip is not None and abs(tip[0] - point[0]) <= 16
+            and abs(tip[1] - point[1]) <= 5)
+
+
 def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audit=None, *, exit_click=False, correction=None):
     """Use physical screen coordinates and report failed safety checks."""
     x, y = box[0] + point[0], box[1] + point[1]
@@ -225,9 +231,9 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None, audi
             return fail(reason)
         tip = exit_cursor_tip(ImageGrab.grab(bbox=box, all_screens=True), point)
         if audit:
-            audit(f"校正后游戏光标={tip}, 目标={point}")
-        if tip is None or abs(tip[0]-point[0]) > 6 or abs(tip[1]-point[1]) > 5:
-            return fail("无法确认游戏光标位于退出按钮中心")
+            audit(f"校正后游戏光标={tip}, 目标={point}, 安全区=左右16上下5")
+        if not _inside_exit_button(tip, point):
+            return fail("无法确认游戏光标位于退出按钮安全区")
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
         return fail("GetCursorPos 失败")

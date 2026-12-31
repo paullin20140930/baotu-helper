@@ -40,6 +40,13 @@ class ExitCursorTests(unittest.TestCase):
         self.assertLessEqual(max(abs(a-b) for a, b in zip(found, tip)), 2)
         self.assertIsNone(exit_ui.exit_cursor_tip(frame(tip, point), point))
 
+    def test_exit_safe_area(self):
+        center = (345, 646)
+        for tip in ((334, 646), (329, 641), (361, 651)):
+            self.assertTrue(exit_ui._inside_exit_button(tip, center))
+        for tip in (None, (328, 646), (362, 646), (345, 640), (345, 652), (387, 661)):
+            self.assertFalse(exit_ui._inside_exit_button(tip, center))
+
     def test_retry_requires_visual_confirmation(self):
         for aligned in (True, False):
             with self.subTest(aligned=aligned):
@@ -67,7 +74,7 @@ class ExitCursorTests(unittest.TestCase):
         patch_image = Image.new("RGB", (30, 10))
         template.side_effect = [point, point, point, None]
         grab.side_effect = [frame(), patch_image, missed, missed, patch_image,
-                            frame(point) if aligned else missed, frame()]
+                            frame((89, 100)) if aligned else missed, frame()]
         self.assertEqual(exit_ui.confirm(22, "game", lambda h: "game", None, Mock()), aligned)
         self.assertEqual(user.mouse_event.call_count, 4 if aligned else 2)
         x, y = user.SetCursorPos.call_args[0]
