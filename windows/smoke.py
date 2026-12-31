@@ -318,8 +318,10 @@ try:
         import traceback
 
         probe_deadline = time.monotonic() + 70
+        last_status = None
 
         def probe_restart():
+            global last_status
             try:
                 admin = bool(
                     ctypes.windll.shell32.IsUserAnAdmin()
@@ -331,6 +333,12 @@ try:
                 hot = hot_page[1] if hot_page else None
                 mode = hot.update_mode() if hot else None
                 hwnd = getattr(hot, "hwnd", None)
+
+                status = (f"admin={admin}, page={page!r}, hotkey_mode={mode!r}, "
+                          f"hwnd={hwnd}, cleanup_pending={bool(update_work and Path(update_work).exists())}")
+                if status != last_status:
+                    (base / "restart-status.txt").write_text(status, encoding="utf8")
+                    last_status = status
 
                 # Keep the application alive while its cleanup thread waits for the installer.
                 if admin and page == "快捷键" and mode == "on" and update_work and not Path(update_work).exists():
@@ -347,7 +355,7 @@ try:
                     f"admin={admin}, "
                     f"page={page!r}, "
                     f"hotkey_mode={mode!r}, "
-                    f"hwnd={hwnd}, cleanup_pending={Path(update_work).exists()}"
+                    f"hwnd={hwnd}, cleanup_pending={bool(update_work and Path(update_work).exists())}"
                 )
 
             except Exception:
@@ -470,7 +478,9 @@ try:
                 raise AssertionError(report.read_text(encoding="utf8"))
         if time.monotonic() >= deadline:
             markers = [name for name in ("waiting", "ready", "done") if (work / name).exists()]
-            raise AssertionError(f"Installer timeout: markers={markers}, remaining={list(work.glob('*'))}")
+            status_file = base / "restart-status.txt"
+            status = status_file.read_text(encoding="utf8") if status_file.is_file() else "no probe status received"
+            raise AssertionError(f"Installer timeout: markers={markers}, remaining={list(work.glob('*'))}, probe={status}")
         time.sleep(.25)
 
     assert (
@@ -493,7 +503,8 @@ try:
     ok_file = base / "restart-ok"
     error_file = base / "restart-error.txt"
 
-    deadline = time.monotonic() + 30
+    # Allow the child probe to reach its own 70-second deadline.
+    deadline = time.monotonic() + 85
 
     while time.monotonic() < deadline:
         if ok_file.is_file() or error_file.is_file():
@@ -506,8 +517,11 @@ try:
             error_file.read_text(encoding="utf8")
         )
 
+    status_file = base / "restart-status.txt"
     assert ok_file.is_file(), (
-        "Admin restart or background hotkey restore timed out"
+        "Admin restart or background hotkey restore timed out; last probe: "
+        + (status_file.read_text(encoding="utf8") if status_file.is_file()
+           else "no probe status received")
     )
 
     print(
