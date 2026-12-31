@@ -49,7 +49,11 @@ class Assistant:
                           highlightthickness=1, highlightbackground="#d9e4ed")
         header.pack(fill="x")
         info = tk.Frame(header, bg="white")
-        label(info, "游戏启动", 13, INK, "bold").pack(anchor="w")
+        heading = tk.Frame(info, bg="white")
+        heading.pack(anchor="w")
+        label(heading, "游戏启动", 13, INK, "bold").pack(side="left")
+        tk.Button(heading, text="启动日志", command=lambda: self.game.show_launch_log(),
+                  relief="flat", bg="white", fg=JADE, cursor="hand2").pack(side="left", padx=6)
         status = label(info, "", 10, MUTED, justify="left")
         status.pack(anchor="w")
         controls = tk.Frame(header, bg="white")

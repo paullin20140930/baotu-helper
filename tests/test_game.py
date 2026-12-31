@@ -145,3 +145,27 @@ class GameTests(unittest.TestCase):
         user.GetCursorPos.side_effect = lambda p: 1
         self.assertFalse(click_button(*args))
         user.mouse_event.assert_not_called()
+
+    def test_launch_log_replaces_previous_session_and_omits_path(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "launch.log"
+            path.write_text("previous run")
+            log = game.LaunchLog(path, r"C:\private\game.exe", 2)
+            for _ in range(2):
+                log.record("窗口", "新增 0")
+            log.record("窗口", "新增 2")
+            data = path.read_text(encoding="utf-8-sig")
+            self.assertNotIn("private", data)
+            self.assertNotIn("previous run", data)
+            self.assertIn("game.exe", data)
+            self.assertEqual(data.count("新增 0"), 1)
+            self.assertIn("新增 2", data)
+
+    @patch.object(game, "create_engine")
+    @patch.object(game, "windows", return_value={1: "existing"})
+    def test_no_new_launcher_reports_reason_before_qr_count(self, windows, engine):
+        stop, messages, log = Mock(), game.Queue(), Mock()
+        stop.is_set.side_effect = [False, True]
+        game.wait_login({1}, 2, stop, messages, log=log)
+        log.record.assert_called_once_with("窗口", "检测到 1，排除 1，新增 0")
+        self.assertTrue(messages.get_nowait().startswith("等待新窗口"))

@@ -182,7 +182,7 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
             return "无法前置，请点一下新窗口"
     box = bounds(user, handle)
     if not box or box[2]-box[0] < 320 or box[3]-box[1] < 240:
-        return None
+        return "启动窗口尺寸不足"
 
     def current(target):
         if not stop.is_set() and target not in before and caption(target).strip() == title:
@@ -192,28 +192,60 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     step, point = login_step(image, launcher, engine)
     if step == "等待登录页" and (path == target_path or stem == "mygame_x64r"):
         step, point = login_step(image, True, engine)
-    if (current(hwnd) != path or user.GetForegroundWindow() != hwnd
-            or bounds(user, handle) != box):
-        return None
+    if current(hwnd) != path:
+        return "识别期间窗口身份变化"
+    if user.GetForegroundWindow() != hwnd:
+        return "识别期间窗口失去焦点"
+    if bounds(user, handle) != box:
+        return "识别期间窗口位置变化"
     if point and (hwnd, path, step) not in clicked:
         if step == "登录":
             prepare_return_window(user, hwnd, getattr(before, "assistant", None))
         if click_button(user, hwnd, path, current, box, point):
             return step
-        return "点击未完成，请保持窗口在前台"
+        return f"已定位「{step}」，点击未完成，请保持窗口在前台"
     if point:
         return "等待页面切换"
+    if step == "等待启动器":
+        return "未识别到启动器登录按钮"
     return step
 
 
-def wait_login(before, total, stop, messages, launcher=None):
+class LaunchLog:
+    """Keep only the latest launch. Do not record screenshots or window titles."""
+    def __init__(self, path, launcher, total):
+        self.path = path
+        self.previous = {}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8-sig")
+        except OSError:
+            self.path = None
+        name = PureWindowsPath(launcher).name if launcher else "快捷方式未解析"
+        self.record("启动", f"{name}，目标 {total} 个新窗口")
+
+    def record(self, key, detail):
+        if not self.path or self.previous.get(key) == detail:
+            return
+        self.previous[key] = detail
+        try:
+            with self.path.open("a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%H:%M:%S')}  {key}  {detail}\n")
+        except OSError:
+            self.path = None
+
+
+def wait_login(before, total, stop, messages, launcher=None, log=None):
     attempts = {}
     ready, clicked = {}, set()
     deadline = time.monotonic() + 180
     try:
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
-            new = {h: p for h, p in windows(launching=True, launcher=launcher).items() if h not in before}
+            detected = windows(launching=True, launcher=launcher)
+            new = {h: p for h, p in detected.items() if h not in before}
+            if log:
+                log.record("窗口", f"检测到 {len(detected)}，排除 {len(detected)-len(new)}，新增 {len(new)}")
             # Retry once after re-detecting the button, only if there is still
             # a missing client. A lingering launcher must not open an extra game.
             if len(new) <= total:
@@ -233,6 +265,8 @@ def wait_login(before, total, stop, messages, launcher=None):
                     if h in ready:
                         continue
                     result = advance_login(h, p, engine, stop, clicked, launcher, before)
+                    if log:
+                        log.record(f"{h} {PureWindowsPath(p).name}", result or "窗口已变化")
                     if result == "扫码就绪":
                         ready[h] = p
                     elif result in ("登录", "下一步", "扫码登录"):
@@ -248,7 +282,7 @@ def wait_login(before, total, stop, messages, launcher=None):
                     suffix = "" if placed == total else "部分窗口未平铺。"
                     messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
                     return
-                messages.put(f"扫码页 {len(ready)}/{total} · {reason}")
+                messages.put(f"{reason} · 扫码页 {len(ready)}/{total}")
             stop.wait(.25)
         messages.put(f"等待超时，已识别 {len(ready)}/{total} 个扫码页，请手动继续。")
     except Exception:
@@ -263,6 +297,7 @@ class GameControls:
         self.data = settings()
         self.busy = False
         self.launch_path = None
+        self.log = None
         self.buttons = [
             button(header, "启动设置", self.configure, "#496476"),
             button(header, "一键退出游戏", self.quit_games, "#944531"),
@@ -324,6 +359,7 @@ class GameControls:
                 return
         try:
             self.launch_path = launcher_target(self.data["launcher"])
+            self.log = LaunchLog(SETTINGS.with_name("launch.log"), self.launch_path, self.data["count"])
             user = ctypes.windll.user32
             user.GetAncestor.restype = wintypes.HWND
             self.before = ExistingWindows(user.GetAncestor(wintypes.HWND(self.header.winfo_id()), 2))
@@ -344,6 +380,8 @@ class GameControls:
         except OSError as exc:
             self.state(False, "已启动 {} 次，后续启动已停止。{}".format(done, exc))
             return
+        if self.log:
+            self.log.record("启动请求", f"已发送 {done+1}/{total}")
         self.state(True, f"正在等待第 {done+1}/{total} 个游戏窗口…")
         self.header.after(200, self.wait_for_window, done + 1, 50)
 
@@ -364,7 +402,7 @@ class GameControls:
     def arrange(self):
         stop, messages = Event(), Queue()
         worker = Thread(target=wait_login, daemon=True,
-                        args=(self.before, self.data["count"], stop, messages, self.launch_path))
+                        args=(self.before, self.data["count"], stop, messages, self.launch_path, self.log))
         self.buttons[-1].config(state="normal", text="停止等待", command=stop.set)
         self.header.bind("<Destroy>", lambda event: stop.set())
         self.state_message = "正在识别登录窗口…"
@@ -375,12 +413,24 @@ class GameControls:
         running = worker.is_alive()
         while not messages.empty():
             self.state_message = messages.get_nowait()
+        if self.log:
+            self.log.record("进度", "已停止" if stop.is_set() else self.state_message)
         if running:
             self.status.config(text="正在停止…" if stop.is_set() else self.state_message)
             self.header.after(200, self.poll_login, worker, stop, messages)
         else:
             self.buttons[-1].config(text="一键启动", command=self.launch)
             self.state(False, "已停止等待，请手动登录。" if stop.is_set() else self.state_message)
+
+    def show_launch_log(self):
+        path = SETTINGS.with_name("launch.log")
+        if not path.is_file() or (self.log and not self.log.path):
+            messagebox.showinfo("启动日志", "暂无日志，请先使用一键启动。", parent=self.header)
+            return
+        try:
+            os.startfile(str(path))
+        except (AttributeError, OSError):
+            messagebox.showinfo("启动日志", f"请打开 {path}", parent=self.header)
 
     def quit_games(self):
         if self.busy or sys.platform != "win32":
