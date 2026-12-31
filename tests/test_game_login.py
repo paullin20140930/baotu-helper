@@ -53,3 +53,11 @@ class LoginTests(unittest.TestCase):
         stop.set()
         game.wait_login(set(), 2, stop, game.Queue())
         windows.assert_not_called()
+
+    def test_text_launcher_requires_green_button(self):
+        image = Image.new("RGB", (400, 300))
+        box = [[195, 120], [285, 120], [285, 180], [195, 180]]
+        engine = Mock(return_value=([(box, "登录游戏", .94)], None))
+        self.assertIsNone(game_login.launcher_button(image, engine))
+        image.paste((70, 145, 20), (305, 238, 350, 282))
+        self.assertEqual(game_login.launcher_button(image, engine), (328, 260))
