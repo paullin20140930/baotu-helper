@@ -130,3 +130,27 @@ def chat_area(game):
                 and 150 <= rect.right-rect.left <= 900 and rect.bottom > rect.top):
             return rect.left, rect.top, rect.right-rect.left, rect.bottom-rect.top
     return x, y, min(width, 520), height
+
+
+class ChatFrames:
+    """Reuse one recent chat crop across monitors bound to the same window."""
+    def __init__(self):
+        from threading import Lock
+        self.lock = Lock()
+        self.key = self.rgb = None
+        self.until = 0
+
+    def grab(self, screen, target, box):
+        from time import monotonic
+        with self.lock:
+            key = target, box
+            if self.key != key or monotonic() >= self.until:
+                x, y, w, h = box
+                shot = screen.grab(dict(left=x, top=y, width=w, height=h))
+                self.rgb = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2RGB)
+                self.key = key
+                self.until = monotonic() + .075
+            return self.rgb
+
+
+chat_frames = ChatFrames()

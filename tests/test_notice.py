@@ -86,3 +86,19 @@ class NoticeTests(unittest.TestCase):
         event = events.get_nowait()
         self.assertEqual(event[0], "image")
         self.assertEqual(event[4], ["大唐境外", "花果山"])
+
+
+class ChatFrameTests(unittest.TestCase):
+    def test_chat_capture_scoped_by_target_and_age(self):
+        from mhxy.notice import ChatFrames
+        frames, screen = ChatFrames(), Mock()
+        screen.grab.return_value = np.zeros((20, 20, 4), np.uint8)
+        box = (0, 0, 20, 20)
+        with patch("time.monotonic", return_value=10) as clock:
+            frames.grab(screen, 1, box)
+            frames.grab(screen, 1, box)
+            self.assertEqual(screen.grab.call_count, 1)
+            frames.grab(screen, 2, box)
+            clock.return_value = 10.1
+            frames.grab(screen, 2, box)
+            self.assertEqual(screen.grab.call_count, 3)

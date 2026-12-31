@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
-from .notice import Notices, chat_area
+from .notice import Notices, chat_area, chat_frames
 from .markers import Markers, bounds
 from .ocr import create_engine
 from .tiandi import Tiandi
@@ -52,12 +52,11 @@ def watch_chat(stop, events, target):
             while not stop.is_set():
                 area = region(target)
                 if area:
-                    x, y, w, h = chat_area(area)
-                    shot = screen.grab(dict(left=x, top=y, width=w, height=h))
-                    rgb = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2RGB)
-                    maps = notices.update(rgb, monotonic())
-                    if maps:
-                        events.put(("notice", maps))
+                    rgb = chat_frames.grab(screen, target, chat_area(area))
+                    if region(target) == area:
+                        maps = notices.update(rgb, monotonic())
+                        if maps:
+                            events.put(("notice", maps))
                 stop.wait(.08)
     except Exception as exc:
         events.put(("chat_error", str(exc)))

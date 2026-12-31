@@ -11,11 +11,9 @@ from .spawns import DISHA, KING, STAR, Reader, enabled_at
 
 
 def watch(stop, out, kinds):
-    import cv2
-    import numpy as np
     import mss
     from .game import TITLE, caption
-    from .notice import chat_area
+    from .notice import chat_area, chat_frames
     from .ocr import create_engine
     from .yacha_desktop import foreground, region
 
@@ -42,14 +40,13 @@ def watch(stop, out, kinds):
                 if reader is None:
                     status("正在准备识别")
                     reader = Reader(create_engine())
-                x, y, w, h = chat_area(area)
+                box = chat_area(area)
                 if foreground() != target:
                     continue
-                shot = screen.grab(dict(left=x, top=y, width=w, height=h))
+                rgb = chat_frames.grab(screen, target, box)
                 if foreground() != target:
                     continue
                 status("监控中")
-                rgb = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2RGB)
                 for event in reader.update(rgb, kinds, datetime.now(), monotonic()):
                     out.put((when.strftime("%H:%M:%S"), event))
     except Exception as error:
