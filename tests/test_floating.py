@@ -68,6 +68,7 @@ class FloatingTests(unittest.TestCase):
     def test_notice_expires_without_hotkeys(self):
         f = Floating.__new__(Floating)
         f.last = None
+        f.key_status = Mock()
         f.window, f.hot, f.market, f.yacha, f.notice, f.spawn = (Mock() for _ in range(6))
         page = SimpleNamespace(target=(1, 2), area=(0, 0, 1024, 768),
                                notice_text="22:31  花果山", notice_until=130)
@@ -87,5 +88,22 @@ class FloatingTests(unittest.TestCase):
         f.refresh()
         f.window.withdraw.assert_not_called()
         f.app.spawns.display = lambda: ""
+        f.refresh()
+        f.window.withdraw.assert_called_once()
+
+    @patch("mhxy.floating.sys.platform", "darwin")
+    def test_status_only_without_scene_monitor(self):
+        f = Floating.__new__(Floating)
+        f.last = None
+        f.window, f.hot, f.market, f.yacha, f.notice, f.spawn, f.key_status = (Mock() for _ in range(7))
+        page = SimpleNamespace(target=None, keys=SimpleNamespace(text="夜叉状态"))
+        f.app = SimpleNamespace(active="梦魇夜叉", pages={"梦魇夜叉": (None, page)},
+                                hotkeys_running=lambda: False, root=Mock(),
+                                spawns=SimpleNamespace(display=lambda: ""))
+        f.refresh()
+        f.key_status.pack.assert_called_once()
+        self.assertEqual(f.key_status.configure.call_args.kwargs["text"], "夜叉状态")
+        f.yacha.pack.assert_not_called()
+        page.keys.text = None
         f.refresh()
         f.window.withdraw.assert_called_once()

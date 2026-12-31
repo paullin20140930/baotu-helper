@@ -21,6 +21,7 @@ from .markers import Markers, bounds
 from .ocr import create_engine
 from .tiandi import Tiandi
 from .yacha import Alerts, Detector
+from .yacha_status import StatusKeys, edit_status
 
 
 def foreground():
@@ -129,7 +130,7 @@ def observe(stop, events, target, path, mode, filters=(), chat=False, scene=None
 
 class Yacha:
     mode = "梦魇夜叉"
-    scene = manual = None
+    scene = manual = keys = bind_timer = None
 
     def __init__(self, frame, mode="梦魇夜叉", spawns=None):
         self.spawns = spawns
@@ -157,8 +158,16 @@ class Yacha:
             option = tk.Checkbutton(bar, text="夜叉公告提醒", variable=self.chat, bg=BG)
             option.pack(side="left")
             self.options.append(option)
-            self.manual = button(frame, "手动开启画面检测（5 分钟）", self.start_scene)
-            self.manual.pack(anchor="w", padx=22)
+            row = tk.Frame(frame, bg=BG)
+            row.pack(anchor="w", padx=22)
+            self.keys = StatusKeys(foreground)
+            self.manual = button(row, "手动开启画面检测（5 分钟）", self.start_scene)
+            self.manual.pack(side="left")
+            self.bind_button = button(row, "仅绑定状态", self.bind_status, "secondary")
+            self.bind_button.pack(side="left", padx=8)
+            button(row, "状态快捷键", lambda: edit_status(frame, self.keys), "secondary").pack(side="left")
+            self.key_hint = label(frame, "", 10, MUTED)
+            self.key_hint.pack(anchor="w", padx=22, pady=(6, 0))
             option.configure(command=self.sync_manual)
             self.recent = label(frame, "公告记录 · 暂无", 10, JADE)
             self.recent.pack(anchor="w", padx=22, pady=4)
@@ -177,7 +186,50 @@ class Yacha:
         self.preview.pack(expand=True, fill="both", padx=22, pady=12)
         self.leave()
 
+    def bind_status(self):
+        if self.keys.target:
+            self.reset_status()
+        elif self.target:
+            self.attach_status(self.target)
+        elif sys.platform == "win32":
+            self.bind_button.configure(state="disabled")
+            self.key_hint.configure(text="请在 3 秒内切回要绑定的游戏窗口")
+            self.bind_timer = self.frame.after(3000, lambda: self.attach_status(foreground()))
+        else:
+            self.key_hint.configure(text="状态快捷键需要 Windows")
+
+    def attach_status(self, target):
+        from .game import TITLE, caption
+        self.bind_timer = None
+        self.bind_button.configure(state="normal")
+        if not TITLE.match(caption(target[0])) or not chat_region(target):
+            self.keys.stop()
+            self.bind_button.configure(text="仅绑定状态")
+            self.key_hint.configure(text="未绑定状态，请切回梦幻西游游戏窗口后重试")
+            return
+        try:
+            self.keys.bind(target)
+        except Exception as exc:
+            self.reset_status()
+            self.key_hint.configure(text=f"状态快捷键未启动：{exc}")
+            return
+        self.bind_button.configure(text="停止状态切换")
+        self.key_hint.configure(text=f"状态绑定窗口 {target[0]} · 仅在该窗口处于前台时响应")
+
+    def reset_status(self):
+        if self.bind_timer is not None:
+            self.frame.after_cancel(self.bind_timer)
+            self.bind_timer = None
+        self.keys.stop()
+        self.bind_button.configure(text="仅绑定状态", state="normal")
+        self.key_hint.configure(text="仅绑定状态无需开启监控。按键和显示文字可在「状态快捷键」中设置。")
+
     def leave(self):
+        if self.keys:
+            self.reset_status()
+        return self.stop_monitor()
+
+    def stop_monitor(self):
         if self.timer is not None:
             self.frame.after_cancel(self.timer)
         if self.stop_event:
@@ -185,6 +237,8 @@ class Yacha:
             if self.scene:
                 self.scene.wake.set()
         self.scene = None
+        if self.keys and self.bind_timer is None:
+            self.bind_button.configure(state="normal")
         self.sync_manual()
         if self.overlay:
             self.overlay.destroy()
@@ -219,7 +273,7 @@ class Yacha:
 
     def toggle(self):
         if self.stop_event:
-            self.leave()
+            self.stop_monitor()
         elif sys.platform == "win32":
             self.begin(None)
         else:
@@ -244,6 +298,10 @@ class Yacha:
                 self.scene.trigger()
 
     def begin(self, path):
+        if self.keys and not path:
+            if self.bind_timer is not None:
+                self.reset_status()
+            self.bind_button.configure(state="disabled")
         self.filters = ()
         if self.mode == "天地":
             self.filters = self.spawns.scene_filters()
@@ -273,10 +331,14 @@ class Yacha:
             return
         if not path:
             self.target = foreground()
+            if self.keys:
+                self.bind_button.configure(state="normal")
             if self.target[1] in (0, os.getpid()) or not region(self.target):
-                self.leave()
+                self.stop_monitor()
                 self.status.configure(text="没有选中外部窗口，请重新开始并切回游戏。")
                 return
+            if self.keys:
+                self.attach_status(self.target)
         self.status.configure(text="正在加载本地识别模型…")
         if self.chat.get() and not path:
             Thread(target=watch_chat, args=(self.stop_event, self.events, self.target, self.scene), daemon=True).start()
@@ -304,11 +366,11 @@ class Yacha:
             self.clear_marks()
         if event:
             if event[0] == "error":
-                self.leave()
+                self.stop_monitor()
                 self.status.configure(text="识别失败：" + event[1])
                 return
             if event[0] == "image":
-                self.leave()
+                self.stop_monitor()
                 self.show_image(*event[1:4])
                 if len(event) > 4 and event[4]:
                     self.record_notice(event[4], False)

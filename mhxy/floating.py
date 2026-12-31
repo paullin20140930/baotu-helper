@@ -48,6 +48,7 @@ class Floating:
         self.hot = self.row(self.toggle_hot)
         self.market = self.row(self.toggle_market)
         self.yacha = self.row(None)
+        self.key_status = self.row(None)
         self.spawn = self.row(app.spawns.show_history)
         self.spawn.configure(wraplength=190, fg="#ffea87")
         self.notice = self.row(None)
@@ -96,13 +97,16 @@ class Floating:
         monitoring = page and page.target is not None
         status = ("夜叉监控中" if page.area else "夜叉场景等待前台") if monitoring else None
         notice = page.notice_text if monitoring and time.monotonic() < page.notice_until else None
+        keys = getattr(page, "keys", None)
+        key_text = keys.text if keys else None
         state = (hot.status.cget("text") if hot else None,
-                 bool(market.watcher) if market else None, status, notice, app.spawns.display())
+                 bool(market.watcher) if market else None, status, notice, app.spawns.display(), key_text)
         if state != self.last:
             self.last = state
             self.hot.pack_forget()
             self.market.pack_forget()
             self.yacha.pack_forget()
+            self.key_status.pack_forget()
             self.spawn.pack_forget()
             self.notice.pack_forget()
             if hot:
@@ -113,6 +117,9 @@ class Floating:
                 self.market.configure(text=("摆摊监控已开启" if state[1] else "摆摊监控已暂停") + "  ·  Esc 1 秒",
                                       fg="#65edb2" if state[1] else "#ff9292")
                 self.market.pack()
+            if key_text:
+                self.key_status.configure(text=key_text, fg="#83caff")
+                self.key_status.pack()
             if monitoring:
                 self.yacha.configure(text=status, fg="#65edb2" if page.area else "#d7e3eb")
                 self.yacha.pack()
@@ -122,7 +129,7 @@ class Floating:
             if state[4]:
                 self.spawn.configure(text=state[4])
                 self.spawn.pack()
-            if hot or market or monitoring or state[4]:
+            if hot or market or monitoring or state[4] or key_text:
                 if not self.window.winfo_ismapped():
                     self.window.deiconify()
                     self.window.update_idletasks()
