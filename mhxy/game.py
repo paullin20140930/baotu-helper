@@ -993,17 +993,32 @@ def _split_exit_window(user, hwnd, target, tracked, log):
         if not row: raise _ExitInterrupted("无法确认完整 Tab 栏")
         return box,row
     def all_handles():
-        found = set()
+        found = {}
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         def visit(h, _):
-            found.add(h); return True
+            found[h] = bool(user.IsWindowVisible(wintypes.HWND(h))); return True
         if not user.EnumWindows(visit, 0): raise ctypes.WinError()
+        return found
+    def children(h):
+        found = set()
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(child, _):
+            found.add(child); return True
+        user.EnumChildWindows(wintypes.HWND(h), visit, 0)
+        return found
+    def clients():
+        found = set()
+        for h in windows():
+            rect = bounds(user, wintypes.HWND(h))
+            if rect and rect[2]-rect[0]>=600 and rect[3]-rect[1]>=450:
+                found.add(h)
         return found
     activate(hwnd)
     box,row = read(hwnd)
     while len(row[1]) > 1:
         n = len(row[1]); closes = row[1]
-        old = set(windows()); old_handles = all_handles()
+        old = clients(); old_handles = all_handles(); old_children = children(hwnd)
+        log("拆分基线", f"源={hwnd}, 独立窗口={sorted(old)}, 子窗口数={len(old_children)}")
         x,y = closes[-1]; sx,sy = box[0]+(closes[-2][0]+10+x)//2,box[1]+y
         area = wintypes.RECT()
         if not user.SystemParametersInfoW(48,0,ctypes.byref(area),0):
@@ -1012,13 +1027,13 @@ def _split_exit_window(user, hwnd, target, tracked, log):
         # Do not drop on any other game window (including unselected ones).
         def safe_dest(a,b):
             if not (area.left+10<a<area.right-10 and area.top+10<b<area.bottom-10): return False
-            for h in old:
+            for h in windows():
                 rect = bounds(user,wintypes.HWND(h))
                 if rect and rect[0]<=a<rect[2] and rect[1]<=b<rect[3]: return False
             return True
         dest = next(((a,b) for a,b in options if safe_dest(a,b)),None)
         if not dest: raise _ExitInterrupted("无安全拖出空间，请手动拆分")
-        if read(hwnd) != (box,row) or set(windows()) != old:
+        if read(hwnd) != (box,row) or clients() != old:
             raise _ExitInterrupted("拖动前状态变化")
         child = user.WindowFromPoint(wintypes.POINT(sx,sy))
         if not child or user.GetAncestor(wintypes.HWND(child),2)!=hwnd or user.GetAsyncKeyState(1)&0x8000:
@@ -1039,25 +1054,37 @@ def _split_exit_window(user, hwnd, target, tracked, log):
                 time.sleep(.04)
             time.sleep(.3)
         finally: user.mouse_event(4,0,0,0,0)
-        deadline=time.monotonic()+5; stable=None; since=0
+        deadline=time.monotonic()+8; stable=None; since=0; last=None
         while time.monotonic()<deadline:
-            current=set(windows()); added=current-old
+            current=clients(); added=current-old
+            detail=(tuple(sorted(current)), user.GetForegroundWindow())
+            if detail!=last:
+                log("拆分扫描", f"窗口={detail[0]}, 新增={sorted(added)}, 前台={detail[1]}")
+                last=detail
             if old.issubset(current) and len(added)==1:
                 new=next(iter(added))
-                rect=bounds(user,wintypes.HWND(new))
-                if new not in old_handles and new not in tracked and valid(new) and rect and rect[2]-rect[0]>=600 and rect[3]-rect[1]>=400:
+                migrated=(old_children & children(new))-children(hwnd)
+                # A hidden HWND can be reused by the game when detaching a tab.
+                # Require actual child migration for reused handles; never adopt
+                # an already visible or previously tracked unrelated window.
+                provenance=(new not in old_handles or
+                            (not old_handles[new] and bool(migrated)))
+                if new not in tracked and valid(new) and provenance:
                     if stable!=new: stable=new; since=time.monotonic()
                     elif time.monotonic()-since>=.35: break
-                else: stable=None
+                else:
+                    if stable!=('reject',new):
+                        log("拆分候选拒绝", f"HWND={new}, 原可见={old_handles.get(new)}, 子窗口迁移={sorted(migrated)}, 身份={valid(new)}")
+                    stable=('reject',new)
             else: stable=None
             time.sleep(.15)
         else: raise _ExitInterrupted("拆分新增窗口未确认，不加入白名单")
         activate(new); _,new_row=read(new)
         activate(hwnd); box,row=read(hwnd)
-        if len(new_row[1])!=1 or len(row[1])!=n-1 or set(windows())!=old|{new} or not valid(new):
+        if len(new_row[1])!=1 or len(row[1])!=n-1 or clients()!=old|{new} or not valid(new):
             raise _ExitInterrupted("拆分关系未确认，不加入白名单")
         time.sleep(.2)
-        if read(hwnd)!=(box,row) or set(windows())!=old|{new} or not valid(new):
+        if read(hwnd)!=(box,row) or clients()!=old|{new} or not valid(new):
             raise _ExitInterrupted("拆分状态不稳定")
         tracked[new]=(path,pid,caption(new))
         log("拆分确认",f"源={hwnd}, 新增={new}, 剩余 Tabs={n-1}，加入退出白名单")
@@ -1081,6 +1108,23 @@ def close_clients(selected, client, debug=None, tracked=None):
         except Exception as exc:
             blocked.add(hwnd)
             report(f"退出 {hwnd} 拆分停止",str(exc))
+            # The original selected HWND remains authorized. Only recover it
+            # if it is now independently verified as a single-tab window.
+            try:
+                from PIL import ImageGrab
+                handle=wintypes.HWND(hwnd)
+                if window_pid(hwnd)==target[1] and identity(hwnd)==target[0]:
+                    user.BringWindowToTop(handle); user.SetForegroundWindow(handle)
+                    time.sleep(.35)
+                    box=bounds(user,handle)
+                    if box and user.GetForegroundWindow()==hwnd:
+                        l,t,r,b=box
+                        row=_exit_strip(ImageGrab.grab(bbox=(l,t,r,min(b,t+85)),all_screens=True))
+                        if row and len(row[1])==1:
+                            blocked.discard(hwnd)
+                            report(f"退出 {hwnd} 拆分恢复","原选中窗口已确认单 Tab，保留退出资格")
+            except Exception as recovery:
+                report(f"退出 {hwnd} 拆分恢复失败",str(recovery))
     pending={h:t for h,t in tracked.items() if h not in blocked}
     idle=0
     for round_no in range(1,7):
