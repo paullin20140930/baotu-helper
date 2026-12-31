@@ -69,6 +69,18 @@ class GameTests(unittest.TestCase):
         dll.user32.PostMessageW.assert_called_once()
         self.assertEqual(dll.user32.PostMessageW.call_args[0][1], 0x10)
 
+    def test_exit_button_in_tilted_phone_photo(self):
+        # Measured OCR polygons only, excluding account and desktop content.
+        rows = [
+            ([[408,218],[562,223],[561,244],[407,239]], "你真的确定要退出游戏吗？", .99),
+            ([[297,609],[357,611],[357,629],[297,627]], "退出游戏", 1.0),
+            ([[371,611],[435,613],[435,631],[371,629]], "到主界面", 1.0),
+        ]
+        image = Image.new("RGB", (960, 786))
+        image.paste((184, 18, 65), (293, 610, 361, 629))
+        self.assertEqual(exit_point(rows, image), (327, 618))
+        self.assertIsNone(exit_point(rows[1:], image))
+
     def test_exit_prompt(self):
         def row(x,y,w,text):
             return ([[x,y],[x+w,y],[x+w,y+20],[x,y+20]],text,.95)
