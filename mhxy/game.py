@@ -215,6 +215,15 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
     if bounds(user, handle) != box:
         return "识别期间窗口位置变化"
     if point and (hwnd, path, step) not in clicked:
+        if step == "登录":
+            x, y = box[0] + point[0], box[1] + point[1]
+            child = user.WindowFromPoint(wintypes.POINT(x, y))
+            root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
+            if root and root != hwnd and window_pid(root) == pid:
+                for key, candidates in getattr(before, "candidates", {}).values():
+                    if key[0] == "launcher" and (hwnd, path) in candidates and (root, path) in candidates:
+                        if current(root) == path:
+                            return f"切换登录窗口:{root}"
         x, y = point
         patch = (max(0, x-15), max(0, y-8), min(image.width, x+15), min(image.height, y+8))
         screen_patch = tuple(v + box[i % 2] for i, v in enumerate(patch))
@@ -233,10 +242,18 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
             if user.GetForegroundWindow() != hwnd:
                 diagnostic("重试：无法恢复前台焦点")
                 continue
-            fresh = ImageGrab.grab(bbox=screen_patch, all_screens=True)
-            if ImageChops.difference(image.crop(patch), fresh).getbbox():
-                diagnostic("按钮区域已变化，需要重新识别")
-                break
+            if step != "登录":
+                fresh = ImageGrab.grab(bbox=screen_patch, all_screens=True)
+                if ImageChops.difference(image.crop(patch), fresh).getbbox():
+                    diagnostic("按钮区域已变化，需要重新识别")
+                    break
+            else:
+                child = user.WindowFromPoint(wintypes.POINT(box[0] + x, box[1] + y))
+                root = user.GetAncestor(wintypes.HWND(child), 2) if child else None
+                if root and root != hwnd and window_pid(root) == pid:
+                    for key, candidates in getattr(before, "candidates", {}).values():
+                        if key[0] == "launcher" and (hwnd, path) in candidates and (root, path) in candidates and current(root) == path:
+                            return f"切换登录窗口:{root}"
             if step == "登录":
                 prepare_return_window(user, hwnd, getattr(before, "assistant", None))
             if click_button(user, hwnd, path, current, box, point, diagnostic=diagnostic):
@@ -373,6 +390,15 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 result = advance_login(h, p, engine, stop, guard, launcher, before, log)
                 if log:
                     log.record(f"{h} {PureWindowsPath(p).name}", result or "窗口已变化")
+                if result and result.startswith("切换登录窗口:"):
+                    replacement = int(result.split(":", 1)[1])
+                    if replacement in dict(candidates):
+                        locked[key] = replacement
+                        if isinstance(before, ExistingWindows):
+                            before.preferred[key] = replacement
+                        failures[key] = 0
+                        reason = "切换至实际登录窗口，重新识别"
+                    continue
                 if result in ("扫码就绪", "登录", "下一步", "扫码登录"):
                     if isinstance(before, ExistingWindows):
                         before.preferred[key] = h
