@@ -163,9 +163,9 @@ def request_close(targets, client):
     return sent
 
 
-def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=(), log=None, launcher_only=False):
+def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=(), log=None, launcher_only=False, allow_ocr=True):
     from PIL import ImageGrab, ImageChops
-    from .game_login import login_step
+    from .game_login import login_step, template_step
 
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = user.WindowFromPoint.restype = user.GetAncestor.restype = wintypes.HWND
@@ -214,7 +214,17 @@ def advance_login(hwnd, path, engine, stop, clicked, target_path=None, before=()
             rows = result[0] or []
             log.record(f"PID {pid} OCR", repr([(str(t), round(float(c), 3)) for _, t, c in rows]))
         return result
-    step, point = login_step(image, launcher, traced_engine)
+    def report(name, score, point):
+        if log:
+            log.record(f"PID {pid} 模板", f"HWND={hwnd}, {name}, score={score:.3f}, point={point}")
+    matched = template_step(image, launcher, report)
+    if matched:
+        step, point = matched
+    elif allow_ocr:
+        step, point = login_step(image, launcher, traced_engine)
+    else:
+        return "等待模板匹配"
+
     if log and launcher_only and point is None and step == "等待启动器" and log.path:
         try:
             folder = log.path.parent / "login_debug"
@@ -386,6 +396,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
     deadline = time.monotonic() + 180
     phase = 1
     attempts = {}
+    last_ocr = {}
     try:
         engine = create_engine()
         while not stop.is_set() and time.monotonic() < deadline:
@@ -426,7 +437,11 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 attempts[key] = attempts.get(key, 0) + 1
                 if log:
                     log.record(f"实例 {key} 尝试", f"#{attempts[key]} HWND={h} candidates={candidates} phase={phase}")
-                result = advance_login(h, p, engine, stop, guard, launcher, before, log, launcher_only=phase == 1)
+                now = time.monotonic()
+                allow_ocr = now - last_ocr.get(key, -100) >= 5
+                result = advance_login(h, p, engine, stop, guard, launcher, before, log, launcher_only=phase == 1, allow_ocr=allow_ocr)
+                if allow_ocr:
+                    last_ocr[key] = time.monotonic()
                 if log:
                     log.record(f"实例 {key} 结果", f"#{attempts[key]} {result}")
                 if log:
@@ -468,7 +483,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                             failures[key] = 0
                     elif result == "下载或更新中，等待登录按钮":
                         failures[key] = 0
-                        cooldown[key] = time.monotonic() + 2
+                        cooldown[key] = time.monotonic() + .3
                     if result:
                         reason = result
                 if len(ready) >= total:
@@ -479,7 +494,7 @@ def wait_login(before, total, stop, messages, launcher=None, log=None):
                 messages.put(f"{total} 个扫码页已就绪，请逐个扫码。{suffix}")
                 return
             messages.put(f"{reason} · 登录点击 {len(login_sent)}/{total}" if phase == 1 else f"{reason} · 扫码页 {len(ready)}/{total}")
-            stop.wait(.25)
+            stop.wait(.3)
         if log:
             log.record("超时", f"登录点击={login_sent}, 尝试={attempts}")
         messages.put(f"等待超时，已识别 {len(ready)}/{total} 个扫码页，请手动继续。")

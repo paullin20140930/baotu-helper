@@ -75,8 +75,11 @@ def click_button(user, hwnd, client, identity, box, point, diagnostic=None):
     actual = wintypes.POINT()
     if not user.GetCursorPos(ctypes.byref(actual)):
         return fail("GetCursorPos 失败")
-    if (actual.x, actual.y) != (x, y):
+    if abs(actual.x-x) > 2 or abs(actual.y-y) > 2:
         return fail(f"鼠标坐标不匹配：({actual.x}, {actual.y})")
+    actual_child = user.WindowFromPoint(wintypes.POINT(actual.x, actual.y))
+    if not actual_child or user.GetAncestor(wintypes.HWND(actual_child), 2) != hwnd:
+        return fail("实际鼠标位置不属于目标窗口")
     if user.GetAsyncKeyState(1) & 0x8000:
         return fail("鼠标左键已按下")
     reason = check()
