@@ -21,6 +21,7 @@ class Store:
 
         self.db.executescript("""CREATE TABLE IF NOT EXISTS confirmed(kind INTEGER, icon BLOB, PRIMARY KEY(kind,icon));
         CREATE TABLE IF NOT EXISTS rejected(kind INTEGER, icon BLOB, PRIMARY KEY(kind,icon));
+        CREATE TABLE IF NOT EXISTS item_names(kind INTEGER,icon BLOB,name TEXT,PRIMARY KEY(kind,icon));
         CREATE TABLE IF NOT EXISTS slot_images(role TEXT,page INTEGER,slot INTEGER,icon BLOB,PRIMARY KEY(role,page,slot));""")
 
     def feedback(self, table):
@@ -51,7 +52,15 @@ class Store:
             raise ValueError('请输入有效名称')
         result = None
         with self.db:
-            for kind in sorted(set(kinds)):
+            selected = sorted(set(kinds))
+            if len(selected) > 1 or self.db.execute("SELECT 1 FROM kinds WHERE name=?", (name,)).fetchone():
+                # Retain specific names when several items become one broad category.
+                for source in selected:
+                    self.db.execute("""INSERT OR IGNORE INTO item_names
+                        SELECT s.kind,i.icon,k.name FROM slots s JOIN slot_images i USING(role,page,slot)
+                        JOIN kinds k ON k.id=s.kind WHERE s.kind=? AND k.name NOT IN (?, '未知物品')""",
+                        (source, name))
+            for kind in selected:
                 if self.db.execute('SELECT 1 FROM kinds WHERE id=?',(kind,)).fetchone():
                     result = self._rename(kind,name)
         return result
@@ -66,6 +75,8 @@ class Store:
             EXCEPT SELECT ?,icon FROM confirmed WHERE kind<>?""", (kind,)*5)
         if target:
             target = target[0]
+            self.db.execute("INSERT OR IGNORE INTO item_names SELECT ?,icon,name FROM item_names WHERE kind=?", (target,kind))
+            self.db.execute("DELETE FROM item_names WHERE kind=?", (kind,))
             for table in ('kind_samples','confirmed','rejected'):
                 self.db.execute('INSERT OR IGNORE INTO '+table+' SELECT ?,icon FROM '+table+' WHERE kind=?',(target,kind))
                 self.db.execute('DELETE FROM '+table+' WHERE kind=?',(kind,))
@@ -96,6 +107,8 @@ class Store:
                 WHERE kind=? AND icon<>? LIMIT 1""", (old,blob)).fetchone()
             if replacement:
                 self.db.execute("UPDATE kinds SET icon=? WHERE id=? AND icon=?", (replacement[0],old,blob))
+
+        return kind
 
     def templates(self):
         groups = {}

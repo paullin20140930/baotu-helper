@@ -36,3 +36,20 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(len(list(store.inventory(""))), 2400)
         self.assertEqual(len(list(store.inventory("宝石"))), 200)
         self.assertEqual(store.db.execute("SELECT count(*) FROM confirmed").fetchone()[0], 3)
+
+    def test_merged_item_names_and_cached_queries(self):
+        from mhxy.warehouse.search import Inventory
+        store = Store(":memory:")
+        self.addCleanup(store.db.close)
+        populate(store)
+        store.rename(1, "红宝石")
+        store.rename(2, "蓝宝石")
+        store.rename_many([1, 2], "宝石")
+        index = Inventory()
+        index.load(store.db)
+        queries = []
+        store.db.set_trace_callback(queries.append)
+        with patch("mhxy.warehouse.search.suggest_name", side_effect=AssertionError):
+            for text, n in [("红宝", 100), ("宝石", 200), ("角色0 蓝", 17), ("", 2400), ("不存在", 0)]:
+                self.assertEqual(sum(len(ids) for _, ids in index.find(text)), n)
+        self.assertEqual(queries, [])

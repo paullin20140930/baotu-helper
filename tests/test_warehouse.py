@@ -117,3 +117,69 @@ class WarehouseUI(unittest.TestCase):
                 patch.object(p.store, "correct") as correct:
             p.correct()
             correct.assert_called_once_with("角色甲", 1, 3, "金香玉")
+
+    def test_full_inventory_search_and_local_rename(self):
+        from tests.test_warehouse_scale import populate as fill
+        p = self.page
+        p.store.db.close()
+        p.store = Store(":memory:")
+        self.addCleanup(p.store.db.close)
+        fill(p.store)
+        p.refresh(force=True)
+        self.assertEqual(len(p.locations), 2400)
+        p.tree.selection_set("kind:1")
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="月饼"), \
+                patch.object(p.tree, "delete", side_effect=AssertionError), \
+                patch.object(p.tree, "insert", side_effect=AssertionError):
+            p.rename()
+        sql = []
+        p.store.db.set_trace_callback(sql.append)
+        with patch("mhxy.warehouse.desktop.Image.open", side_effect=AssertionError):
+            p.query.set("角色0 月")
+            self.root.after(250, self.root.quit)
+            self.root.mainloop()
+            self.assertEqual(len(p.locations), 17)
+            self.assertTrue(p.tree.item("kind:1", "open"))
+            self.assertEqual(int(p.tree.set("kind:1", "count")), 17)
+            p.escape_search(None)
+            self.assertEqual(len(p.locations), 2400)
+        self.assertEqual(sql, [])
+
+    def test_real_slot_photos_and_missing_legacy_image(self):
+        p = self.page
+        with p.store.db:
+            for role, page, slot, color in [("角色甲", 1, 0, "red"), ("角色乙", 2, 6, "blue")]:
+                buf = BytesIO()
+                Image.new("RGB", (44, 44), color).save(buf, "PNG")
+                p.store.db.execute("INSERT INTO slot_images VALUES (?,?,?,?)",
+                                   (role, page, slot, buf.getvalue()))
+        p.refresh()
+        first, second = p.tree.get_children("kind:1")
+        self.assertNotEqual(p.tree.item(first, "image"), p.tree.item(second, "image"))
+        self.assertEqual(p.tree.item("slot:2:2:8:角色乙", "text"), "缺少原图")
+        p.tree.selection_set(first)
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="红宝石"):
+            p.correct()
+        self.assertEqual(len(p.locations), 4)
+        self.assertFalse(p.tree.exists(first))
+
+    def test_full_inventory_merge_and_original_name_search(self):
+        from tests.test_warehouse_scale import populate as fill
+        p = self.page
+        p.store.db.close()
+        p.store = Store(":memory:")
+        self.addCleanup(p.store.db.close)
+        fill(p.store)
+        p.refresh(force=True)
+        p.tree.selection_set("kind:1", "kind:2")
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="宝石"), \
+                patch("mhxy.warehouse.desktop.messagebox.askyesno", return_value=True):
+            p.rename()
+        p.query.set("角色0 宝石")
+        p.show_results()
+        self.assertEqual(len(p.locations), 34)
+        p.query.set("角色0 类别2 宝石")
+        p.show_results()
+        self.assertEqual(len(p.locations), 17)
+        p.clear_search()
+        self.assertEqual(len(p.locations), 2400)

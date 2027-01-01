@@ -9,7 +9,8 @@ from .automatic import AutoScan
 import tkinter as tk
 from tkinter import ttk
 from ..dialogs import messagebox
-from .catalog import ITEM_NAMES, suggest_name
+from .catalog import ITEM_NAMES
+from .search import Inventory
 from .suggestions import SuggestEntry, ask_item
 from PIL import Image, ImageTk
 from ..capture import capture_region
@@ -30,12 +31,25 @@ class Warehouse:
         self.query_job = None
         self.last_query = ""
         self.before_search = set()
+        self.index = Inventory()
+        self.nodes, self.photos = {}, {}
         style=ttk.Style(frame)
-        style.configure('Warehouse.Treeview',rowheight=46,font=('Microsoft YaHei',10))
+        style.configure('Warehouse.Treeview',rowheight=48,font=('Microsoft YaHei',10))
         style.configure('Warehouse.Treeview.Heading',font=('Microsoft YaHei',10,'bold'))
         header=tk.Frame(frame,bg='#194e4c'); header.pack(fill='x',padx=12,pady=(12,6))
         tk.Label(header,text='仓库管理',bg='#194e4c',fg='white',font=('Microsoft YaHei',16,'bold')).pack(side='left',padx=12,pady=10)
         tk.Label(header,textvariable=self.status,bg='#194e4c',fg='white',wraplength=480).pack(side='right',padx=12)
+        bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
+        ttk.Label(bar, text="搜索物品 / 分类 / 角色").pack(side="left")
+        self.search = SuggestEntry(bar, self.query, lambda: self.index.choices,
+                                   self.show_results, width=15)
+        self.search.pack(side="left", fill="x", expand=True, padx=5)
+        ttk.Button(bar, text="清空", command=self.clear_search).pack(side="left")
+        ttk.Checkbutton(bar, text="仅未知物品", variable=self.unknown,
+                        command=self.refresh).pack(side="left", padx=5)
+        ttk.Button(bar, text="刷新", command=lambda: self.refresh(force=True)).pack(side="left")
+        ttk.Button(bar, text="批量命名 / 合并", command=self.rename).pack(side="left", padx=4)
+        ttk.Button(bar, text="单格纠错", command=self.correct).pack(side="left")
         bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
         ttk.Label(bar, text="角色名").pack(side="left")
         self.entry = SuggestEntry(bar, self.role, self.store.roles, width=17)
@@ -53,17 +67,6 @@ class Warehouse:
         for i in range(20):
             tile=tk.Label(progress,text=str(i+1),bg='#e5eceb',fg='#194e4c',width=3,pady=5)
             tile.grid(row=i//10,column=i%10,sticky='ew',padx=2,pady=2); progress.columnconfigure(i%10,weight=1); self.tiles.append(tile)
-        bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
-        ttk.Label(bar, text="物品 / 角色").pack(side="left")
-        self.search = SuggestEntry(bar, self.query, lambda: self.store.names() + self.store.roles(),
-                                   self.show_results, width=15)
-        self.search.pack(side="left", fill="x", expand=True, padx=5)
-        ttk.Button(bar, text="清空", command=self.clear_search).pack(side="left")
-        ttk.Checkbutton(bar, text="仅未知物品", variable=self.unknown,
-                        command=self.refresh).pack(side="left", padx=5)
-        ttk.Button(bar, text="刷新", command=self.refresh).pack(side="left")
-        ttk.Button(bar, text="批量命名 / 合并", command=self.rename).pack(side="left", padx=4)
-        ttk.Button(bar, text="单格纠错", command=self.correct).pack(side="left")
         footer = ttk.Frame(frame)
         footer.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
         ttk.Label(footer, textvariable=self.summary).pack(side="left")
@@ -71,11 +74,13 @@ class Warehouse:
         panel=ttk.Frame(frame); panel.pack(fill='both',expand=True,padx=12,pady=(0,12))
         self.tree=ttk.Treeview(panel,columns=('role','page','slot','count'),show='tree headings',selectmode='extended',style='Warehouse.Treeview')
         self.tree.heading('#0',text='物品（点击箭头展开位置）'); self.tree.column('#0',width=240,minwidth=160)
-        for col,title,width in [('role','角色',120),('page','仓库',65),('slot','格子',80),('count','占用格数',80)]:
+        for col,title,width in [('role','角色',120),('page','仓库页',85),('slot','位置',115),('count','占用格数',80)]:
             self.tree.heading(col,text=title); self.tree.column(col,width=width,anchor='center')
         scroll=ttk.Scrollbar(panel,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y'); self.tree.pack(side='left',fill='both',expand=True)
         self.tree.tag_configure('category',background='#eaf3f1',foreground='#194e4c')
+        self.tree.tag_configure("detail", foreground="#15394b", font=("Microsoft YaHei", 10, "bold"))
+        self.tree.bind("<Escape>", self.escape_search)
         self.query.trace_add("write", self.queue_search)
         self.tree.bind("<F2>", lambda e: self.rename())
         self.tree.bind("<Return>", self.open_selection)
@@ -96,8 +101,7 @@ class Warehouse:
         return "break"
 
     def escape_search(self, event):
-        if not self.search.dismiss(event):
-            self.clear_search()
+        self.clear_search()
         return "break"
 
     def clear_search(self):
@@ -110,7 +114,7 @@ class Warehouse:
     def queue_search(self, *args):
         if self.query_job is not None:
             self.frame.after_cancel(self.query_job)
-        self.query_job = self.frame.after(200, self.refresh)
+        self.query_job = self.frame.after(120, self.refresh)
 
     def show_results(self):
         self.refresh()
@@ -151,50 +155,85 @@ class Warehouse:
             self.status.set(f"已复制 {len(lines)} 个位置")
         return "break"
 
-    def refresh(self):
+    def sync_inventory(self, changed=None):
+        self.index.load(self.store.db, changed)
+        self.search.values = self.entry.values = None
+        self.hints = {k: g.hint for k, g in self.index.groups.items() if g.hint}
+        # Keep detached results and their Tk images alive across searches.
+        photos = {}
+        nodes = {}
+
+        def put(iid, parent, text, icon, values, tag):
+            model = (text, icon, values)
+            nodes[iid] = model
+            if icon and icon not in photos:
+                photos[icon] = self.photos.get(icon) or ImageTk.PhotoImage(
+                    Image.open(io.BytesIO(icon)).resize((36, 36)), master=self.frame)
+            if self.nodes.get(iid) == model:
+                return
+            options = dict(text=text, image=photos.get(icon, ""), values=values, tags=(tag,))
+            if iid in self.nodes:
+                self.tree.item(iid, **options)
+            else:
+                self.tree.insert(parent, "end", iid=iid, **options)
+
+        for kind, group in self.index.groups.items():
+            if not group.rows:
+                continue
+            parent = f"kind:{kind}"
+            label = group.name if group.name != "未知物品" else f"未知物品 #{kind}"
+            if group.hint:
+                label += " · 建议 " + group.hint
+            put(parent, "", label, group.icon, ("", "", "", len(group.rows)), "category")
+            for child, (role, page, slot, icon, item, _) in group.rows.items():
+                title = item or ("位置" if icon else "缺少原图")
+                put(child, parent, title, icon,
+                    (role, f"仓库 {page}", f"{slot//5+1} 行  {slot%5+1} 列", 1), "detail")
+        removed = self.nodes.keys() - nodes.keys()
+        # Hidden children are detached from their parent in Tk.
+        for prefix in ("slot:", "kind:"):
+            obsolete = [iid for iid in removed if iid.startswith(prefix)]
+            if obsolete:
+                self.tree.delete(*obsolete)
+        self.nodes, self.photos = nodes, photos
+
+    def refresh(self, changed=None, force=False):
         if self.query_job is not None:
             self.frame.after_cancel(self.query_job)
             self.query_job = None
-        self.search.values = self.entry.values = None
-        opened = {i for i in self.tree.get_children() if self.tree.item(i, "open")}
         query = self.query.get().strip()
+        opened = {i for i in self.tree.get_children() if self.tree.item(i, "open")}
         if query and not self.last_query:
             self.before_search = opened
         if not query and self.last_query:
             opened = self.before_search
-        expand_matches = bool(query and query != self.last_query)
-        self.last_query = query
-        selected=self.tree.selection()
-        focused=self.tree.focus()
-        self.tree.delete(*self.tree.get_children())
-        old_photos = getattr(self, "photos", {})
-        self.photos = {}
+        expand = bool(query and (query != self.last_query or changed))
+        selected = self.tree.selection()
+        focused = self.tree.focus()
+        if force or self.index.revision != self.store.db.total_changes:
+            self.sync_inventory(changed)
+        parents = []
         self.locations = {}
-        self.hints = {}
-        groups={}
-        for kind,name,blob,role,page,slot in self.store.inventory(self.query.get(), self.unknown.get()):
-            groups.setdefault(kind,(name,blob,[]))[2].append((role,page,slot))
-        for kind,(name,blob,locations) in groups.items():
-            iid = f"kind:{kind}"
-            self.photos[kind] = old_photos.get(kind) or ImageTk.PhotoImage(
-                Image.open(io.BytesIO(blob)).resize((36, 36)))
-            label=name if name!='未知物品' else '%s #%s'%(name,kind)
-            if name == '未知物品':
-                hint = suggest_name(blob)
-                if hint:
-                    self.hints[kind] = hint
-                    label += f" · 建议 {hint}"
-            self.tree.insert('', 'end',iid=iid,text=label,image=self.photos[kind],values=('', '', '',len(locations)),tags=('category',),open=iid in opened or expand_matches)
-            for role,page,slot in locations:
-                child=f"slot:{kind}:{page}:{slot}:{role}"; self.locations[child]=(role,page,slot,kind)
-                self.tree.insert(iid,'end',iid=child,text='位置',values=(role,page,'%d行%d列'%(slot//5+1,slot%5+1),1))
-        for iid in selected:
-            if self.tree.exists(iid): self.tree.selection_add(iid)
-        if focused and self.tree.exists(focused):
-            self.tree.focus(focused)
-            self.tree.see(focused)
-        self.summary.set(f"{len(groups)} 类 · {len(self.locations)} 格" if groups else
-                         ("没有匹配项，试试清空查询" if self.query.get() or self.unknown.get() else "暂无库存，请先录入角色"))
+        for kind, children in self.index.find(query, self.unknown.get()):
+            parent = f"kind:{kind}"
+            parents.append(parent)
+            if self.tree.get_children(parent) != children:
+                self.tree.set_children(parent, *children)
+            self.tree.set(parent, "count", len(children))
+            self.tree.item(parent, open=expand or parent in opened)
+            rows = self.index.groups[kind].rows
+            for child in children:
+                self.locations[child] = (*rows[child][:3], kind)
+        if self.tree.get_children() != tuple(parents):
+            self.tree.set_children("", *parents)
+        visible = set(parents) | self.locations.keys()
+        self.tree.selection_set(*[i for i in selected if i in visible])
+        self.tree.focus(focused if focused in visible else "")
+        if query != self.last_query:
+            self.tree.yview_moveto(0)
+        self.last_query = query
+        self.summary.set(f"{len(parents)} 类 · 占用 {len(self.locations)} 格" if parents else
+                         ("没有匹配项，试试清空查询" if query or self.unknown.get() else "暂无库存，请先录入角色"))
 
     def naming_choices(self):
         return self.store.names() + ITEM_NAMES
@@ -217,14 +256,19 @@ class Warehouse:
         name = ask_item(self.frame, "批量命名 / 合并", f"为选中的 {len(kinds)} 个类别命名，同名类别会合并。",
                         self.naming_choices, hint)
         if not name or not name.strip():return
+        name = name.strip()
         existing = {row[0] for row in self.store.db.execute("SELECT id FROM kinds WHERE name=?", (name,))}
         if len(kinds | existing) > 1 and not messagebox.askyesno(
                 "确认合并", f"将 {len(kinds | existing)} 个类别合并为「{name}」？所有角色都会受影响。",
                 parent=self.frame):
             return
-        try:self.store.rename_many(kinds,name)
-        except ValueError as exc:messagebox.showerror('命名失败',str(exc),parent=self.frame)
-        self.refresh()
+        try:
+            self.store.rename_many(kinds, name)
+        except ValueError as exc:
+            messagebox.showerror("命名失败", str(exc), parent=self.frame)
+        else:
+            self.refresh(changed=kinds | existing)
+
     def correct(self):
         sel=self.tree.selection()
         if len(sel)!=1 or sel[0] not in self.locations:
@@ -235,10 +279,13 @@ class Warehouse:
                         f"{role} · 仓库{page} · {slot//5+1}行{slot%5+1}列，当前为「{current}」",
                         self.naming_choices, "" if current == "未知物品" else current)
         if not name:return
-        try:self.store.correct(role,page,slot,name)
-        except ValueError as exc:messagebox.showerror('纠错失败',str(exc),parent=self.frame)
-        else:self.photos.clear()
-        self.refresh()
+        try:
+            target = self.store.correct(role, page, slot, name)
+        except ValueError as exc:
+            messagebox.showerror("纠错失败", str(exc), parent=self.frame)
+        else:
+            self.refresh(changed={kind, target})
+
     def start(self, automatic=False):
         if self.running:return
         if not self.role.get().strip():
