@@ -35,22 +35,32 @@ class Store:
         return min(matches)[1] if matches else None
 
     def rename(self, kind, name):
+        return self.rename_many([kind], name)
+
+    def rename_many(self, kinds, name):
         name = name.strip()
         if not name or name == '未知物品':
             raise ValueError('请输入有效名称')
+        result = None
         with self.db:
-            target = self.db.execute('SELECT id FROM kinds WHERE name=? AND id<>? ORDER BY id LIMIT 1',(name,kind)).fetchone()
-            self.db.execute('INSERT OR IGNORE INTO confirmed SELECT id,icon FROM kinds WHERE id=?',(kind,))
-            if target:
-                target = target[0]
-                for table in ('kind_samples','confirmed','rejected'):
-                    self.db.execute('INSERT OR IGNORE INTO '+table+' SELECT ?,icon FROM '+table+' WHERE kind=?',(target,kind))
-                    self.db.execute('DELETE FROM '+table+' WHERE kind=?',(kind,))
-                self.db.execute('UPDATE slots SET kind=? WHERE kind=?',(target,kind))
-                self.db.execute('DELETE FROM kinds WHERE id=?',(kind,))
-                kind=target
-            self.db.execute('UPDATE kinds SET name=? WHERE id=?',(name,kind))
+            for kind in sorted(set(kinds)):
+                if self.db.execute('SELECT 1 FROM kinds WHERE id=?',(kind,)).fetchone():
+                    result = self._rename(kind,name)
             self.reclassify()
+        return result
+
+    def _rename(self, kind, name):
+        target = self.db.execute('SELECT id FROM kinds WHERE name=? AND id<>? ORDER BY id LIMIT 1',(name,kind)).fetchone()
+        self.db.execute('INSERT OR IGNORE INTO confirmed SELECT id,icon FROM kinds WHERE id=?',(kind,))
+        if target:
+            target = target[0]
+            for table in ('kind_samples','confirmed','rejected'):
+                self.db.execute('INSERT OR IGNORE INTO '+table+' SELECT ?,icon FROM '+table+' WHERE kind=?',(target,kind))
+                self.db.execute('DELETE FROM '+table+' WHERE kind=?',(kind,))
+            self.db.execute('UPDATE slots SET kind=? WHERE kind=?',(target,kind))
+            self.db.execute('DELETE FROM kinds WHERE id=?',(kind,))
+            kind=target
+        self.db.execute('UPDATE kinds SET name=? WHERE id=?',(name,kind))
         return kind
 
     def correct(self, role, page, slot, name):
