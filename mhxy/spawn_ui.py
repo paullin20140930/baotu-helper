@@ -14,7 +14,7 @@ from .spawns import DISHA, KING, STAR, Reader, enabled_at
 def watch(stop, out, kinds):
     import mss
     from .game import TITLE, caption
-    from .notice import CHAT_INTERVAL, ChatWorker, chat_area, chat_frames, phrase_filter
+    from .notice import CHAT_INTERVAL, ChatWorker, chat_area, chat_frames, phrase_filter, star_filter
     from .ocr import create_engine
     from .yacha_desktop import foreground, region
 
@@ -35,7 +35,9 @@ def watch(stop, out, kinds):
             if not stop.is_set():
                 out.put((when.strftime("%H:%M:%S"), event))
 
-    worker = ChatWorker(stop, process, .25, phrase_filter(disha=True) if DISHA in kinds else lambda rgb: False)
+    candidate = (phrase_filter(disha=True) if DISHA in kinds else
+                 star_filter() if STAR in kinds else lambda rgb: False)
+    worker = ChatWorker(stop, process, .25, candidate)
     try:
         with mss.mss() as screen:
             delay = 0

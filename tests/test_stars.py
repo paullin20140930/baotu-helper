@@ -1,5 +1,8 @@
 from datetime import datetime
 import unittest
+from unittest.mock import Mock
+
+import numpy as np
 from tests.fixture_paths import NOTICES, STARS, load_rgb
 from mhxy.spawns import DISHA, Reader, STAR, KING
 from mhxy.stars import identify, NAMES
@@ -25,6 +28,37 @@ class StarTests(unittest.TestCase):
         reader.update(chat[:410], {STAR, KING}, when, 0)
         self.assertEqual(reader.update(chat, {STAR, KING}, when, 1),
                          [(STAR, ("麒麟山", "月宫", "朱紫国", "宝象国", "方寸山", "长寿郊外", "长寿村"))])
+
+    def test_narrow_wrapped_star_skips_unrelated_ocr(self):
+        from mhxy.notice import star_filter
+        chat = load_rgb(NOTICES / "star_wrap.png")
+        self.assertEqual(star_filter()(chat), 1)
+        reader = Reader(Mock())
+        reader.read = Mock(return_value=(STAR, ("花果山",)))
+        when = datetime(2026, 1, 1, 16, 0, 30)
+        reader.update(np.zeros((10, chat.shape[1], 3), dtype=np.uint8), {STAR}, when, 0)
+        self.assertEqual(reader.update(chat, {STAR}, when, 1), [(STAR, ("花果山",))])
+        reader.read.assert_called_once()
+
+    def test_narrow_wrapped_star_recovers_all_locations(self):
+        from mhxy.ocr import create_engine
+        chat = load_rgb(NOTICES / "star_wrap.png")
+        reader = Reader(create_engine(threads=1))
+        when = datetime(2026, 1, 1, 16, 0, 30)
+        reader.update(np.zeros((10, chat.shape[1], 3), dtype=np.uint8), {STAR}, when, 0)
+        self.assertEqual(reader.update(chat, {STAR}, when, 1), [
+            (STAR, ("普陀山", "女儿村", "东海湾", "朱紫国", "龙宫", "花果山", "蓬莱仙岛"))])
+
+    def test_star_only_does_not_ocr_unrelated_system_messages(self):
+        from mhxy.notice import star_filter
+        chat = load_rgb(NOTICES / "demon_king.jpg")[:, :681]
+        self.assertEqual(star_filter()(chat), 0)
+        reader = Reader(Mock())
+        reader.read = Mock(return_value=None)
+        when = datetime(2026, 1, 1, 16, 0, 30)
+        reader.update(np.zeros((10, chat.shape[1], 3), dtype=np.uint8), {STAR}, when, 0)
+        self.assertEqual(reader.update(chat, {STAR}, when, 1), [])
+        reader.read.assert_not_called()
 
     def test_king_among_ordinary_demon_notices(self):
         from mhxy.ocr import create_engine

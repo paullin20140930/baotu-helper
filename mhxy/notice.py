@@ -263,3 +263,20 @@ def phrase_filter(disha=False):
         return int(hits[0]) + np.count_nonzero(hits[1:] & ~hits[:-1])
 
     return matches
+
+
+def star_filter():
+    """Locate the fixed opening of a star announcement before running OCR."""
+    with np.load(Path(__file__).with_name("notice.npz")) as data:
+        phrase = data["star_phrase"]
+    height, width = phrase.shape
+
+    def matches(rgb):
+        if rgb.shape[0] < height or rgb.shape[1] < width:
+            return 0
+        ink = (rgb[:, :, 1:3].max(axis=2) > 168).astype(np.uint8)
+        scores = cv2.matchTemplate(ink, phrase, cv2.TM_CCOEFF_NORMED)
+        hits = scores.max(axis=1) >= .65
+        return int(hits[0]) + np.count_nonzero(hits[1:] & ~hits[:-1])
+
+    return matches

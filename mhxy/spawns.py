@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from .baotu.locations import GOLDEN_LOCATIONS
-from .notice import SPELLINGS, phrase_filter
+from .notice import SPELLINGS, phrase_filter, star_filter
 
 STAR, KING, DISHA = "星宿", "妖王", "地煞"
 STAR_WINDOW_MINUTES = 2
@@ -18,7 +18,8 @@ MAPS = set(GOLDEN_LOCATIONS) | set("""
 盘丝岭 阴曹地府 地府 女娲神迹 小西天 小雷音寺 碗子山 波月洞 比丘国 柳林坡
 蟠桃园 东海岩洞 海底迷宫 墨家禁地 无名鬼蜮 无底洞 凌波城 丝绸之路 神木林
 """.split())
-ALIASES = dict(SPELLINGS, 柳林皮="柳林坡", 建业城="建邺城", 傲来囯="傲来国", 女娲神蹟="女娲神迹", 女蜗神迹="女娲神迹")
+ALIASES = dict(SPELLINGS, 柳林皮="柳林坡", 建业城="建邺城", 傲来囯="傲来国", 女娲神蹟="女娲神迹",
+               女蜗神迹="女娲神迹", 教来国="朱紫国", 款来国="朱紫国", 瑾莱仙岛="蓬莱仙岛")
 for cave in ("龙窟", "凤巢", "地狱迷宫"):
     for i, digit in enumerate("一二三四五六七", 1):
         name = cave + digit + "层"
@@ -85,6 +86,7 @@ class Reader:
         self.initial = True
         self.baseline = set()
         self.disha_phrase = phrase_filter(disha=True)
+        self.star_phrase = star_filter()
         self.star_hour = None
 
     def read(self, block):
@@ -127,11 +129,22 @@ class Reader:
         fresh = []
         self.seen = {k: t for k, t in self.seen.items() if now-t < 60}
         visible = set()
+        pending = []
         for block in messages(rgb):
             signature = hash(np.packbits(block[:15, 38:] > 168).tobytes())
             visible.add(signature)
             if not preview and (self.initial or signature in self.baseline or not allowed):
                 continue
+            pending.append(block)
+        if not preview and STAR in allowed and pending:
+            scored = [(block, bool(self.star_phrase(block))) for block in pending]
+            starred = [block for block, match in scored if match]
+            # When only stars are enabled, never OCR unrelated system messages.
+            # With other notice kinds also enabled they still need full reading,
+            # so only put star candidates first in that case.
+            pending = (starred if allowed == {STAR} else
+                       starred + [block for block, match in scored if not match])
+        for block in pending:
             # When only Disha is active, avoid OCR on unrelated system lines.
             # Multi-kind monitoring still needs the other messages.
             if not preview and allowed == {DISHA} and not self.disha_phrase(block[:24]):

@@ -36,6 +36,7 @@ class SpawnTests(unittest.TestCase):
     def test_star_window_starts_with_fresh_baseline(self):
         reader = Reader(Mock())
         reader.read = Mock(return_value=(STAR, ("花果山",)))
+        reader.star_phrase = Mock(return_value=True)
         first = np.zeros((100, 200, 3), dtype=np.uint8)
         first[5:19, :30, 0] = 255
         first[5:19, 50:130] = 255
