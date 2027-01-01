@@ -183,3 +183,34 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(len(p.locations), 17)
         p.clear_search()
         self.assertEqual(len(p.locations), 2400)
+
+    def test_batch_dialog_live_suggestions(self):
+        from mhxy.warehouse.suggestions import SuggestEntry
+        p = self.page
+        p.tree.selection_set("kind:1", "kind:2")
+        states = []
+        def type_names():
+            dialog = next(w for w in p.frame.winfo_children() if isinstance(w, tk.Toplevel))
+            try:
+                body = dialog.winfo_children()[0]
+                entry = next(w for w in body.winfo_children() if isinstance(w, SuggestEntry))
+                entry.focus_force()
+                self.root.update_idletasks()
+                for text in ("金", "香", "无", None, ""):
+                    if text is None:
+                        entry.delete(entry.index("end")-1, "end")
+                    elif text:
+                        entry.insert("end", text)
+                    else:
+                        entry.delete(0, "end")
+                    states.append(entry.menu.get(0, "end"))
+            finally:
+                dialog.destroy()
+        self.root.after(150, type_names)
+        p.rename()
+        self.assertIn("金香玉", states[0])
+        self.assertIn("金创药", states[0])
+        self.assertEqual(states[1], ("金香玉",))
+        self.assertEqual(states[2], ())
+        self.assertEqual(states[3], states[1])
+        self.assertIn("九转回魂丹", states[4])
