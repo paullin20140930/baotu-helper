@@ -276,7 +276,9 @@ class Warehouse:
                 label += " · 建议 " + group.hint
             put(parent, "", label, group.icon, ("", "", "", len(group.rows)), "category")
             for child, (role, page, slot, icon, item, qty, _) in group.rows.items():
-                title = item or ("位置" if icon else "缺少原图")
+                title = group.name if icon else "缺少原图"
+                if item and item != group.name:
+                    title += f"（原名{item}）"
                 put(child, parent, title, icon,
                     (role, f"仓库 {page}", f"{slot//5+1} 行  {slot%5+1} 列", qty or "待核"), "detail")
         removed = self.nodes.keys() - nodes.keys()

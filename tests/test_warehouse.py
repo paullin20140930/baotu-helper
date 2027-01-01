@@ -184,6 +184,18 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(len(p.locations), 4)
         self.assertFalse(p.tree.exists(first))
 
+    def test_merge_shows_current_name_before_alias(self):
+        p = self.page
+        db = p.store.db
+        db.execute("INSERT INTO slot_images SELECT '角色甲',1,0,icon FROM kinds WHERE id=1")
+        p.store.rename(1, "如意丹")
+        p.store.rename(2, "二药")
+        p.store.rename(1, "二药")
+        p.query.set("如意丹")
+        p.show_results()
+        self.assertEqual(p.tree.item("slot:2:1:0:角色甲", "text"), "二药（原名如意丹）")
+        self.assertEqual(len(p.locations), 1)
+
     def test_full_inventory_merge_and_original_name_search(self):
         from tests.test_warehouse_scale import populate as fill
         p = self.page
