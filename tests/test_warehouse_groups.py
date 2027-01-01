@@ -47,3 +47,17 @@ class LearningTests(unittest.TestCase):
             names = store.db.execute('SELECT name FROM slots JOIN kinds ON kind=id ORDER BY role,slot').fetchall()
             self.assertEqual(names, [('导标旗',), ('剑',)]*2)
             store.db.close()
+
+
+class NamingTests(unittest.TestCase):
+    def test_suggest_family_only(self):
+        import io
+        from pathlib import Path
+        from mhxy.warehouse.catalog import suggest_name, sample_icon
+        samples = Path(__file__).parent/'fixtures'/'market'
+        for image, expected in [(sample_icon(samples/'sell/test_img2.png.jpg'), '魔兽要诀'),
+                                (sample_icon(samples/'buy/test_img5.png.jpg'), '召唤兽内丹'),
+                                (icon(), '')]:
+            stream = io.BytesIO()
+            image.save(stream, 'PNG')
+            self.assertEqual(suggest_name(stream.getvalue()), expected)

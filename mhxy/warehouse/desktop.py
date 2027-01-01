@@ -7,6 +7,7 @@ import re
 import tkinter as tk
 from tkinter import ttk
 from ..dialogs import messagebox
+from .catalog import ITEM_NAMES, suggest_name
 from .suggestions import SuggestEntry, ask_item
 from PIL import Image, ImageTk
 from ..capture import capture_region
@@ -165,6 +166,7 @@ class Warehouse:
         old_photos = getattr(self, "photos", {})
         self.photos = {}
         self.locations = {}
+        self.hints = {}
         groups={}
         for kind,name,blob,role,page,slot in self.store.inventory(self.query.get(), self.unknown.get()):
             groups.setdefault(kind,(name,blob,[]))[2].append((role,page,slot))
@@ -173,6 +175,11 @@ class Warehouse:
             self.photos[kind] = old_photos.get(kind) or ImageTk.PhotoImage(
                 Image.open(io.BytesIO(blob)).resize((36, 36)))
             label=name if name!='未知物品' else '%s #%s'%(name,kind)
+            if name == '未知物品':
+                hint = suggest_name(blob)
+                if hint:
+                    self.hints[kind] = hint
+                    label += f" · 建议 {hint}"
             self.tree.insert('', 'end',iid=iid,text=label,image=self.photos[kind],values=('', '', '',len(locations)),tags=('category',),open=iid in opened or expand_matches)
             for role,page,slot in locations:
                 child=f"slot:{kind}:{page}:{slot}:{role}"; self.locations[child]=(role,page,slot,kind)
@@ -184,6 +191,9 @@ class Warehouse:
             self.tree.see(focused)
         self.summary.set(f"{len(groups)} 类 · {len(self.locations)} 格" if groups else
                          ("没有匹配项，试试清空查询" if self.query.get() or self.unknown.get() else "暂无库存，请先录入角色"))
+
+    def naming_choices(self):
+        return self.store.names() + ITEM_NAMES
 
     def item_name(self, kind):
         return self.store.db.execute("SELECT name FROM kinds WHERE id=?", (kind,)).fetchone()[0]
@@ -199,8 +209,9 @@ class Warehouse:
             self.status.set("请先在列表中选择要命名的物品")
             return
         current = self.item_name(next(iter(kinds))) if len(kinds) == 1 else ""
+        hint = self.hints.get(next(iter(kinds)), "") if current == "未知物品" else current
         name = ask_item(self.frame, "批量命名 / 合并", f"为选中的 {len(kinds)} 个类别命名，同名类别会合并。",
-                        self.store.names, "" if current == "未知物品" else current)
+                        self.naming_choices, hint)
         if not name or not name.strip():return
         existing = {row[0] for row in self.store.db.execute("SELECT id FROM kinds WHERE name=?", (name,))}
         if len(kinds | existing) > 1 and not messagebox.askyesno(
@@ -218,7 +229,7 @@ class Warehouse:
         current = self.item_name(kind)
         name = ask_item(self.frame, "单格纠错 / 确认",
                         f"{role} · 仓库{page} · {slot//5+1}行{slot%5+1}列，当前为「{current}」",
-                        self.store.names, "" if current == "未知物品" else current)
+                        self.naming_choices, "" if current == "未知物品" else current)
         if not name:return
         try:self.store.correct(role,page,slot,name)
         except ValueError as exc:messagebox.showerror('纠错失败',str(exc),parent=self.frame)
