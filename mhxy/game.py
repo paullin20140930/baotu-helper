@@ -696,7 +696,7 @@ class GameControls:
         debug = ExitDebug(SETTINGS.parent)
         debug.record("退出选择", f"共 {len(selected)} 个窗口")
         tracked = dict(selected)
-        worker = Thread(target=close_clients, args=(selected, client, debug, tracked), daemon=True)
+        worker = Thread(target=close_clients, args=(selected, client, debug, tracked, candidates), daemon=True)
         worker.start()
         self.header.after(250, self.check_exit, worker, tracked, client, debug)
 
@@ -973,7 +973,77 @@ class _ExitRetryable(_ExitInterrupted):
     """A pre-action obstacle may clear after other selected windows close."""
 
 
-def _split_exit_window(user, hwnd, target, tracked, log, debug=None):
+def _exit_drop_safe(area, point, obstacles):
+    x, y = point
+    l, t, r, b = area
+    return (l+10 < x < r-10 and t+10 < y < b-10 and
+            not any(a-12 <= x < c+12 and d-12 <= y < e+12
+                    for a, d, c, e in obstacles))
+
+
+def _exit_drop_point(area, box, source, obstacles):
+    """Find a gap without dropping on any game window, even an unselected one."""
+    sx, sy = source
+    preferred = [(box[2]+70, sy+100), (box[0]-70, sy+100),
+                 (sx, box[3]+70), (sx, box[1]-70)]
+    for point in preferred:
+        if _exit_drop_safe(area, point, obstacles):
+            return point
+    l, t, r, b = area
+    # The expanded obstacle edges partition the desktop into cells. A midpoint
+    # in each cell is enough to find even a gap missed by all four old points.
+    def midpoints(lo, hi, edges):
+        edges = sorted({lo, hi} | {v for v in edges if lo < v < hi})
+        return [(a+b)//2 for a,b in zip(edges, edges[1:]) if b-a >= 2]
+    xs = midpoints(l+11, r-10, (x for a,_,c,_ in obstacles for x in (a-12,c+12)))
+    ys = midpoints(t+11, b-10, (y for _,d,_,e in obstacles for y in (d-12,e+12)))
+    points = ((x,y) for x in xs for y in ys)
+    return min((p for p in points if _exit_drop_safe(area, p, obstacles)),
+               key=lambda p: (p[0]-sx)**2+(p[1]-sy)**2, default=None)
+
+
+class _ExitWorkspace:
+    """Only temporarily minimize known, unselected games if no gap exists."""
+    def __init__(self, user, selected, candidates, client, log):
+        self.user, self.log = user, log
+        self.protected = {h: target for h,target in (candidates or {}).items()
+                          if h not in selected and target[0] == client}
+        self.minimized = {}
+
+    def matches(self, hwnd, target):
+        return window_pid(hwnd) == target[1] and identity(hwnd) == target[0]
+
+    def make_room(self):
+        for h, target in self.protected.items():
+            handle = wintypes.HWND(h)
+            if (h in self.minimized or not self.matches(h, target) or
+                    self.user.IsIconic(handle) or caption(h) != target[2]):
+                continue
+            maximized = bool(self.user.IsZoomed(handle))
+            if self.user.ShowWindowAsync(handle, 7):  # SW_SHOWMINNOACTIVE
+                self.minimized[h] = target, maximized
+                self.log("退出腾挪", f"临时最小化未勾选窗口 HWND={h}")
+                # Minimize at most one additional window, then look for a gap
+                # again. Do not disturb more unselected games than necessary.
+                for _ in range(10):
+                    if self.user.IsIconic(handle):
+                        break
+                    time.sleep(.1)
+                return True
+        return False
+
+    def restore(self):
+        for h, (target, maximized) in self.minimized.items():
+            try:
+                handle = wintypes.HWND(h)
+                if self.matches(h, target) and self.user.IsIconic(handle):
+                    ok = self.user.ShowWindowAsync(handle, 3 if maximized else 9)
+                    self.log("退出腾挪", f"恢复未勾选窗口 HWND={h}, 请求成功={bool(ok)}")
+            except Exception as exc:
+                self.log("退出腾挪", f"恢复 HWND={h} 失败：{exc}")
+
+
+def _split_exit_window(user, hwnd, target, tracked, log, debug=None, workspace=None):
     """Detach only from an explicitly authorized source; fail closed on ambiguity."""
     from PIL import ImageGrab
     path, pid, _ = target
@@ -1021,31 +1091,46 @@ def _split_exit_window(user, hwnd, target, tracked, log, debug=None):
         found = set()
         for h in windows():
             rect = bounds(user, wintypes.HWND(h))
-            if rect and rect[2]-rect[0]>=600 and rect[3]-rect[1]>=450:
+            if (not user.IsIconic(wintypes.HWND(h)) and rect and
+                    rect[2]-rect[0]>=600 and rect[3]-rect[1]>=450):
                 found.add(h)
         return found
+    def obstacles():
+        rectangles = []
+        for h in windows():
+            if user.IsIconic(wintypes.HWND(h)):
+                continue
+            rect = bounds(user, wintypes.HWND(h))
+            if not rect:
+                raise _ExitRetryable("无法获取游戏窗口位置，暂不拆分")
+            rectangles.append(rect)
+        return rectangles
+
     activate(hwnd)
     box,row = read(hwnd, initial=True)
     while len(row[1]) > 1:
         n = len(row[1]); closes = row[1]
-        old = clients(); old_handles = all_handles(); old_children = children(hwnd)
-        log("拆分基线", f"源={hwnd}, 独立窗口={sorted(old)}, 子窗口数={len(old_children)}")
         x,y = closes[-1]; sx,sy = box[0]+(closes[-2][0]+10+x)//2,box[1]+y
         area = wintypes.RECT()
         if not user.SystemParametersInfoW(48,0,ctypes.byref(area),0):
             raise _ExitInterrupted("无法获取桌面工作区")
-        options = [(box[2]+70,sy+100),(box[0]-70,sy+100),(sx,box[3]+70),(sx,box[1]-70)]
-        # Do not drop on any other game window (including unselected ones).
-        def safe_dest(a,b):
-            if not (area.left+10<a<area.right-10 and area.top+10<b<area.bottom-10): return False
-            for h in windows():
-                rect = bounds(user,wintypes.HWND(h))
-                if rect and rect[0]<=a<rect[2] and rect[1]<=b<rect[3]: return False
-            return True
-        dest = next(((a,b) for a,b in options if safe_dest(a,b)),None)
-        if not dest: raise _ExitRetryable("无安全拖出空间，稍后重试")
+        workarea = (area.left, area.top, area.right, area.bottom)
+        rectangles = obstacles() + [box]
+        dest = _exit_drop_point(workarea, box, (sx,sy), rectangles)
+        while not dest and workspace and workspace.make_room():
+            if read(hwnd) != (box,row):
+                raise _ExitInterrupted("腾挪后源窗口状态变化")
+            rectangles = obstacles() + [box]
+            dest = _exit_drop_point(workarea, box, (sx,sy), rectangles)
+        if not dest:
+            log("拆分空间", f"工作区={workarea}, 源={box}, 占用={rectangles}")
+            raise _ExitRetryable("无安全拖出空间，稍后重试")
+        old = clients(); old_handles = all_handles(); old_children = children(hwnd)
+        log("拆分基线", f"源={hwnd}, 独立窗口={sorted(old)}, 子窗口数={len(old_children)}")
         if read(hwnd) != (box,row) or clients() != old:
             raise _ExitInterrupted("拖动前状态变化")
+        if not _exit_drop_safe(workarea, dest, obstacles() + [box]):
+            raise _ExitRetryable("拖出位置已被占用，稍后重试")
         child = user.WindowFromPoint(wintypes.POINT(sx,sy))
         if not child or user.GetAncestor(wintypes.HWND(child),2)!=hwnd or user.GetAsyncKeyState(1)&0x8000:
             raise _ExitInterrupted("拖动命中校验失败")
@@ -1054,6 +1139,8 @@ def _split_exit_window(user, hwnd, target, tracked, log, debug=None):
         actual=wintypes.POINT()
         if not user.GetCursorPos(ctypes.byref(actual)) or max(abs(actual.x-sx),abs(actual.y-sy))>2 or read(hwnd)!=(box,row) or user.GetAsyncKeyState(1)&0x8000:
             raise _ExitInterrupted("拖动前鼠标或窗口变化")
+        if not _exit_drop_safe(workarea, dest, obstacles() + [box]):
+            raise _ExitRetryable("拖出位置已被占用，稍后重试")
         log("开始拖动",f"HWND={hwnd}, 起点={(sx,sy)}, 终点={dest}, Tabs={n}")
         user.mouse_event(2,0,0,0,0)
         try:
@@ -1080,7 +1167,8 @@ def _split_exit_window(user, hwnd, target, tracked, log, debug=None):
                 # an already visible or previously tracked unrelated window.
                 provenance=(new not in old_handles or
                             (not old_handles[new] and bool(migrated)))
-                if new not in tracked and valid(new) and provenance:
+                if (new not in tracked and (not workspace or new not in workspace.protected)
+                        and valid(new) and provenance):
                     if stable!=new: stable=new; since=time.monotonic()
                     elif time.monotonic()-since>=.35: break
                 else:
@@ -1101,7 +1189,7 @@ def _split_exit_window(user, hwnd, target, tracked, log, debug=None):
         log("拆分确认",f"源={hwnd}, 新增={new}, 剩余 Tabs={n-1}，加入退出白名单")
 
 
-def close_clients(selected, client, debug=None, tracked=None):
+def close_clients(selected, client, debug=None, tracked=None, candidates=None):
     import traceback
     user=ctypes.windll.user32
     user.GetForegroundWindow.restype=user.WindowFromPoint.restype=wintypes.HWND
@@ -1111,6 +1199,7 @@ def close_clients(selected, client, debug=None, tracked=None):
     def report(key,detail):
         if debug: debug.record(key,detail)
     report("退出白名单",repr(original))
+    workspace = _ExitWorkspace(user, original, candidates, client, report)
     blocked=set()
     pending=dict(original)
     idle=0
@@ -1126,7 +1215,7 @@ def close_clients(selected, client, debug=None, tracked=None):
                 try:
                     if path!=client or window_pid(hwnd)!=pid or identity(hwnd)!=path:
                         raise _ExitInterrupted("窗口身份或路径变化")
-                    _split_exit_window(user,hwnd,target,tracked,log,debug)
+                    _split_exit_window(user,hwnd,target,tracked,log,debug,workspace)
                     ready.append(hwnd)
                 except _ExitRetryable as exc:
                     log("拆分延期",str(exc))
@@ -1164,6 +1253,7 @@ def close_clients(selected, client, debug=None, tracked=None):
                 report("退出重试结束","连续两轮无已验证进展"); break
             time.sleep(.8)
     finally:
+        workspace.restore()
         report("退出任务结束",f"未确认目标={list(pending)}, 拆分停止={list(blocked)}")
 
 
