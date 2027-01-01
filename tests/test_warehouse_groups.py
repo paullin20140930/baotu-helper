@@ -61,3 +61,10 @@ class NamingTests(unittest.TestCase):
             stream = io.BytesIO()
             image.save(stream, 'PNG')
             self.assertEqual(suggest_name(stream.getvalue()), expected)
+
+    def test_market_book_and_orb_are_distinct(self):
+        from pathlib import Path
+        from mhxy.warehouse.catalog import sample_icon
+        samples = Path(__file__).parent/'fixtures'/'market'/'buy'
+        book, orb = [shape_feature(sample_icon(samples/f'test_img{i}.png.jpg')) for i in (4, 5)]
+        self.assertGreater(shape_distance(book, orb), SHAPE_THRESHOLD)

@@ -37,7 +37,7 @@ def distance(a,b):
     return float(np.mean(abs(a-b)))
 
 # Shape-oriented matcher; keep distance() unchanged for screen stability checks.
-SHAPE_THRESHOLD = 0.13
+SHAPE_THRESHOLD = 0.07
 
 
 def shape_feature(image):
