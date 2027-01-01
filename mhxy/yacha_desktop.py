@@ -218,9 +218,16 @@ class Yacha:
             self.monitor_control.refresh_hint(self)
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
-        hint = ("切走后仍识别可见的夜叉聊天栏，场景检测仅在绑定窗口处于前台时运行。"
-                if mode == "梦魇夜叉" else "监控前台游戏窗口，切走自动暂停。")
-        label(frame, "开始后请在 3 秒内切回游戏。" + hint, 10, MUTED).pack(anchor="w", padx=22, pady=6)
+        if mode == "梦魇夜叉":
+            hint = ("公告 · 调宽聊天栏，尽量让「夜叉跑到了」和红色地点在同一行。切走后也要保持聊天栏可见。\n"
+                    "找怪 · 开始后 3 秒内切回目标窗口，找怪时保持前台。勾选公告提醒后，仅新公告自动开启 5 分钟检测。\n"
+                    "漏报时可点「手动开启画面检测」。如需持续找怪，停止监控后取消勾选「夜叉公告提醒」再启动。")
+        else:
+            hint = ("公告 · 保持游戏在前台，左侧聊天栏要能看到红色「系统」标记和完整公告。开启前已有的公告不响铃。\n"
+                    "找怪 · 勾选地煞只会自动开启公告。找怪还需点「开始场景监控」，3 秒内切回目标窗口，切走即暂停。")
+        guide = label(frame, hint, 10, MUTED, justify="left", anchor="w", wraplength=620)
+        guide.pack(fill="x", padx=22, pady=6)
+        guide.bind("<Configure>", lambda event: guide.configure(wraplength=max(1, event.width - 6)))
         self.preview = label(frame, "", 14, MUTED)
         self.preview.pack(expand=True, fill="both", padx=22, pady=12)
         self.shutdown()
