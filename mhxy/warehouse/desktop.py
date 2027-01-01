@@ -106,7 +106,6 @@ class Warehouse:
         self.tree.bind("<<WarehouseRename>>", lambda e: self.rename())
         self.tree.bind("<Return>", self.open_selection)
         self.tree.bind("<Control-c>", self.copy_locations)
-        self.tree.bind("<Shift-ButtonPress-1>", self.select_categories)
         self.tree.bind("<Double-1>", self.double_click)
         self.search.bind("<Escape>", self.escape_search)
         self.bind_search(frame)
@@ -204,16 +203,6 @@ class Warehouse:
             self.horizontal.pack(side="bottom", fill="x", before=self.tree)
         else:
             self.horizontal.pack_forget()
-
-    def select_categories(self, event):
-        # Tk includes collapsed descendants in its default Shift range.
-        anchor = self.tree.focus()
-        clicked = self.tree.identify_row(event.y)
-        parents = self.tree.get_children()
-        if anchor in parents and clicked in parents:
-            start, end = sorted((parents.index(anchor), parents.index(clicked)))
-            self.tree.selection_set(*parents[start:end+1])
-            return "break"
 
     def open_selection(self, event):
         iid = self.tree.focus()
@@ -374,15 +363,17 @@ class Warehouse:
             tile.configure(bg='#194e4c' if i in self.seen else '#e5eceb',fg='white' if i in self.seen else '#194e4c')
     def rename(self):
         selected = self.tree.selection()
-        if any(iid.startswith("slot:") for iid in selected):
-            if len(selected) == 1:
-                self.correct()
-            else:
-                self.status.set("纠错请只选一个格子，批量命名请只选类别")
+        kinds = {int(iid.split(":")[1]) for iid in selected if iid.startswith("kind:")}
+        slots = [self.locations[iid] for iid in selected if iid in self.locations
+                 and self.locations[iid][3] not in kinds]
+        if not kinds and len(slots) == 1:
+            self.correct()
             return
-        kinds = {int(iid.split(":")[1]) for iid in selected}
-        if not kinds:
+        if not kinds and not slots:
             self.status.set("请先在列表中选择要命名的物品")
+            return
+        if slots:
+            self.assign_slots(kinds, slots)
             return
         current = self.item_name(next(iter(kinds))) if len(kinds) == 1 else ""
         hint = self.hints.get(next(iter(kinds)), "") if current == "未知物品" else current
@@ -401,6 +392,23 @@ class Warehouse:
             messagebox.showerror("命名失败", str(exc), parent=self.frame)
         else:
             self.refresh(changed=kinds | existing)
+
+    def assign_slots(self, kinds, slots):
+        scope = f"{len(kinds)} 个完整类别和另外 " if kinds else ""
+        name = ask_item(self.frame, "批量纠错", f"将{scope}{len(slots)} 个格子归入同一类别。",
+                        self.naming_choices)
+        if not name:
+            return
+        if kinds and not messagebox.askyesno(
+                "确认批量修改", f"将 {scope}{len(slots)} 个格子归入「{name}」？"
+                "完整类别涉及所有角色，额外格子可能在折叠的分类中。", parent=self.frame):
+            return
+        try:
+            target = self.store.assign(kinds, [row[:3] for row in slots], name)
+        except ValueError as exc:
+            messagebox.showerror("纠错失败", str(exc), parent=self.frame)
+        else:
+            self.refresh(changed=kinds | {row[3] for row in slots} | {target})
 
     def correct(self):
         sel=self.tree.selection()

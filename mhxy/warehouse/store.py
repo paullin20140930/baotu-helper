@@ -50,19 +50,22 @@ class Store:
         name = name.strip()
         if not name or name == '未知物品':
             raise ValueError('请输入有效名称')
-        result = None
         with self.db:
-            selected = sorted(set(kinds))
-            if len(selected) > 1 or self.db.execute("SELECT 1 FROM kinds WHERE name=?", (name,)).fetchone():
-                # Retain specific names when several items become one broad category.
-                for source in selected:
-                    self.db.execute("""INSERT OR IGNORE INTO item_names
-                        SELECT s.kind,i.icon,k.name FROM slots s JOIN slot_images i USING(role,page,slot)
-                        JOIN kinds k ON k.id=s.kind WHERE s.kind=? AND k.name NOT IN (?, '未知物品')""",
-                        (source, name))
-            for kind in selected:
-                if self.db.execute('SELECT 1 FROM kinds WHERE id=?',(kind,)).fetchone():
-                    result = self._rename(kind,name)
+            return self._rename_many(kinds, name)
+
+    def _rename_many(self, kinds, name):
+        result = None
+        selected = sorted(set(kinds))
+        if len(selected) > 1 or self.db.execute("SELECT 1 FROM kinds WHERE name=?", (name,)).fetchone():
+            # Retain specific names when several items become one broad category.
+            for source in selected:
+                self.db.execute("""INSERT OR IGNORE INTO item_names
+                    SELECT s.kind,i.icon,k.name FROM slots s JOIN slot_images i USING(role,page,slot)
+                    JOIN kinds k ON k.id=s.kind WHERE s.kind=? AND k.name NOT IN (?, '未知物品')""",
+                    (source, name))
+        for kind in selected:
+            if self.db.execute('SELECT 1 FROM kinds WHERE id=?',(kind,)).fetchone():
+                result = self._rename(kind,name)
         return result
 
     def _rename(self, kind, name):
@@ -91,23 +94,36 @@ class Store:
         name=name.strip()
         if not name or name=='未知物品': raise ValueError('请输入有效名称')
         with self.db:
-            row=self.db.execute('SELECT s.kind,i.icon FROM slots s JOIN slot_images i USING(role,page,slot) WHERE s.role=? AND s.page=? AND s.slot=?',(role,page,slot)).fetchone()
-            if not row: raise ValueError('旧库存没有单格图片，请重新扫描后纠错')
-            old,blob=row
-            target=self.db.execute('SELECT id FROM kinds WHERE name=? ORDER BY id LIMIT 1',(name,)).fetchone()
-            kind=target[0] if target else self.db.execute('INSERT INTO kinds(name,icon) VALUES (?,?)',(name,blob)).lastrowid
-            if old!=kind:
-                self.db.execute('INSERT OR IGNORE INTO rejected VALUES (?,?)',(old,blob))
-                self.db.execute('DELETE FROM confirmed WHERE kind=? AND icon=?',(old,blob))
-            self.db.execute('DELETE FROM confirmed WHERE icon=? AND kind<>?', (blob,kind))
-            self.db.execute('DELETE FROM rejected WHERE kind=? AND icon=?',(kind,blob))
-            self.db.execute('INSERT OR IGNORE INTO confirmed VALUES (?,?)',(kind,blob))
-            self.db.execute('UPDATE slots SET kind=? WHERE role=? AND page=? AND slot=?',(kind,role,page,slot))
-            replacement = self.db.execute("""SELECT icon FROM slots JOIN slot_images USING(role,page,slot)
-                WHERE kind=? AND icon<>? LIMIT 1""", (old,blob)).fetchone()
-            if replacement:
-                self.db.execute("UPDATE kinds SET icon=? WHERE id=? AND icon=?", (replacement[0],old,blob))
+            return self._correct(role, page, slot, name)
 
+    def assign(self, kinds, locations, name):
+        """Apply whole categories and individual slots in one transaction."""
+        name = name.strip()
+        if not name or name == '未知物品':
+            raise ValueError('请输入有效名称')
+        with self.db:
+            target = self._rename_many(kinds, name) if kinds else None
+            for role, page, slot in locations:
+                target = self._correct(role, page, slot, name)
+            return target
+
+    def _correct(self, role, page, slot, name):
+        row=self.db.execute('SELECT s.kind,i.icon FROM slots s JOIN slot_images i USING(role,page,slot) WHERE s.role=? AND s.page=? AND s.slot=?',(role,page,slot)).fetchone()
+        if not row: raise ValueError('旧库存没有单格图片，请重新扫描后纠错')
+        old,blob=row
+        target=self.db.execute('SELECT id FROM kinds WHERE name=? ORDER BY id LIMIT 1',(name,)).fetchone()
+        kind=target[0] if target else self.db.execute('INSERT INTO kinds(name,icon) VALUES (?,?)',(name,blob)).lastrowid
+        if old!=kind:
+            self.db.execute('INSERT OR IGNORE INTO rejected VALUES (?,?)',(old,blob))
+            self.db.execute('DELETE FROM confirmed WHERE kind=? AND icon=?',(old,blob))
+        self.db.execute('DELETE FROM confirmed WHERE icon=? AND kind<>?', (blob,kind))
+        self.db.execute('DELETE FROM rejected WHERE kind=? AND icon=?',(kind,blob))
+        self.db.execute('INSERT OR IGNORE INTO confirmed VALUES (?,?)',(kind,blob))
+        self.db.execute('UPDATE slots SET kind=? WHERE role=? AND page=? AND slot=?',(kind,role,page,slot))
+        replacement = self.db.execute("""SELECT icon FROM slots JOIN slot_images USING(role,page,slot)
+            WHERE kind=? AND icon<>? LIMIT 1""", (old,blob)).fetchone()
+        if replacement:
+            self.db.execute("UPDATE kinds SET icon=? WHERE id=? AND icon=?", (replacement[0],old,blob))
         return kind
 
     def templates(self):

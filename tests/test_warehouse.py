@@ -32,6 +32,19 @@ class WarehouseTests(unittest.TestCase):
         self.assertEqual(suggestions(values, " 金 ", 2), ["金香玉", "大金"])
         self.assertEqual(suggestions(values, "bc"), ["ABC"])
 
+    def test_batch_rollback_on_missing_image(self):
+        store = Store(":memory:")
+        self.addCleanup(store.db.close)
+        populate(store)
+        store.db.execute("INSERT INTO slot_images SELECT '角色甲',1,0,icon FROM kinds WHERE id=1")
+        store.db.commit()
+        with self.assertRaises(ValueError):
+            store.assign({2}, [("角色甲", 1, 0), ("角色乙", 2, 6)], "花豆")
+        self.assertEqual(store.names(), ["金香玉", "九转回魂丹"])
+        self.assertEqual(list(store.db.execute("SELECT kind FROM slots ORDER BY rowid")),
+                         [(1,), (1,), (2,), (3,)])
+        self.assertFalse(list(store.db.execute("SELECT * FROM confirmed")))
+
     def test_inventory(self):
         store = Store(":memory:")
         self.addCleanup(store.db.close)
@@ -184,7 +197,7 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(len(p.locations), 4)
         self.assertFalse(p.tree.exists(first))
 
-    def test_shift_selects_only_categories_for_batch_rename(self):
+    def test_shift_includes_collapsed_children_for_batch_rename(self):
         p = self.page
         tree = p.tree
         first, middle, last = tree.get_children()
@@ -200,7 +213,8 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(set(tree.selection()), {first, last})
         click(first)
         click(last, "Shift-")
-        self.assertEqual(tree.selection(), (first, middle, last))
+        self.assertEqual(tree.selection(), (first, *tree.get_children(first), middle,
+                                           *tree.get_children(middle), last))
         with patch("mhxy.warehouse.desktop.ask_item", return_value=None) as ask:
             tree.event_generate("<<WarehouseRename>>")
             ask.assert_called_once()
@@ -224,10 +238,40 @@ class WarehouseUI(unittest.TestCase):
         self.assertIn("slot:1:2:6:角色乙", p.locations)
         self.assertEqual(len(p.locations), 4)
         self.assertEqual(len(p.index.groups), 3)
-        p.tree.selection_set("kind:1", "slot:2:1:0:角色甲")
-        with patch("mhxy.warehouse.desktop.ask_item") as ask:
-            p.rename()
-            ask.assert_not_called()
+    def test_f2_multiple_slots_and_mixed_selection(self):
+        p = self.page
+        db = p.store.db
+        db.execute("INSERT INTO slot_images SELECT role,page,slot,icon FROM slots "
+                   "JOIN kinds ON kind=id")
+        p.refresh()
+        tree = p.tree
+        tree.item("kind:1", open=True)
+        tree.see("slot:1:1:0:角色甲")
+        self.root.update_idletasks()
+        first, second = tree.get_children("kind:1")
+        for modifier in ("Shift-", "Control-"):
+            tree.selection_set(first)
+            tree.focus(first)
+            x, y, width, height = tree.bbox(second)
+            # Separate clicks in Tk's event clock to avoid a simulated double-click.
+            tree.event_generate(f"<{modifier}ButtonPress-1>", x=x+90, y=y+height//2,
+                                time=1000 if modifier == "Shift-" else 3000)
+            tree.event_generate("<ButtonRelease-1>", x=x+90, y=y+height//2,
+                                time=1010 if modifier == "Shift-" else 3010)
+            self.assertEqual(tree.selection(), (first, second))
+            with patch("mhxy.warehouse.desktop.ask_item", return_value=None) as ask:
+                tree.event_generate("<<WarehouseRename>>")
+                ask.assert_called_once()
+        p.tree.selection_set("slot:1:1:0:角色甲", "slot:2:2:8:角色乙")
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="花豆"):
+            p.tree.event_generate("<<WarehouseRename>>")
+        self.assertEqual(len(p.tree.get_children("kind:4")), 2)
+        self.assertIn("slot:1:2:6:角色乙", p.locations)
+        p.tree.selection_set("kind:4", "slot:4:1:0:角色甲", "slot:3:1:3:角色甲")
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="金香玉"), \
+                patch("mhxy.warehouse.desktop.messagebox.askyesno", return_value=True):
+            p.tree.event_generate("<<WarehouseRename>>")
+        self.assertEqual(len(p.tree.get_children("kind:1")), 4)
 
     def test_merge_shows_current_name_before_alias(self):
         p = self.page
