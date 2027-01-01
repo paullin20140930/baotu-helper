@@ -363,7 +363,7 @@ class Yacha:
             if self.scene:
                 self.scene.trigger()
 
-    def begin(self, path, bound_target=None):
+    def begin(self, path, bound_target=None, restoring=False):
         if self.keys and not path:
             if self.bind_timer is not None:
                 self.reset_status()
@@ -387,19 +387,19 @@ class Yacha:
         self.start.configure(text="停止场景监控" if self.mode == "天地" else "停止")
         self.preview.configure(image="", text="等待识别…")
         self.preview.image = None
-        self.countdown(0 if path or bound_target is not None else 3, path, bound_target)
+        self.countdown(0 if path or bound_target is not None else 3, path, bound_target, restoring)
 
-    def countdown(self, seconds, path, bound_target=None):
+    def countdown(self, seconds, path, bound_target=None, restoring=False):
         self.timer = None
         if seconds:
             self.status.configure(text=f"{seconds} 秒后绑定前台窗口，请切回游戏")
-            self.timer = self.frame.after(1000, self.countdown, seconds-1, path, bound_target)
+            self.timer = self.frame.after(1000, self.countdown, seconds-1, path, bound_target, restoring)
             return
         if not path:
             self.target = bound_target if bound_target is not None else foreground()
             if self.keys:
                 self.bind_button.configure(state="normal")
-            if not game_target(self.target):
+            if not (chat_region(self.target) if restoring else game_target(self.target)):
                 self.stop_monitor()
                 self.status.configure(text="没有选中梦幻西游游戏窗口，请重新开始并切回游戏。")
                 return
@@ -407,7 +407,7 @@ class Yacha:
                 self.attach_status(self.target, register_monitor=False)
             if self.monitor_control:
                 self.monitor_control.bind(self, self.target)
-            if self.spawns:
+            if self.spawns and not restoring:
                 self.spawns.resume()
         self.status.configure(text="正在加载本地识别模型…")
         if self.chat.get() and not path:

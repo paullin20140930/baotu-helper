@@ -68,13 +68,21 @@ class Assistant:
                                and 510 <= int(re.split(r"[+-]", v.split("x")[1])[0]) <= root.winfo_screenheight()
                                and 0 <= int(re.findall(r"[+-][0-9]+", v)[0]) < root.winfo_screenwidth()-100
                                and 0 <= int(re.findall(r"[+-][0-9]+", v)[1]) < root.winfo_screenheight()-100)
-        self.root.after(500, self.persist_ui)
+        self.root.after(500, self.poll_monitor_status)
         self.floating = Floating(self)
+        self.restore_session()
 
-    def persist_ui(self):
-        self.ui_state.save()
+    def poll_monitor_status(self):
         self.refresh_monitor_status()
-        self.root.after(500, self.persist_ui)
+        self.root.after(500, self.poll_monitor_status)
+
+    def capture_session(self):
+        from .session_state import capture
+        capture(self)
+
+    def restore_session(self):
+        from .session_state import restore
+        restore(self)
 
     def refresh_monitor_status(self):
         parts = []
@@ -90,6 +98,8 @@ class Assistant:
             for kind, var in self.spawns.flags.items():
                 if kind in SPAWN_IDS:
                     state.variable("spawn." + SPAWN_IDS[kind], var, bool)
+            state.register("spawn.suspended", lambda: self.spawns.suspended,
+                           lambda v: setattr(self.spawns, "suspended", v), lambda v: type(v) is bool)
             self.spawns.change()
         elif name in ("天地", "梦魇夜叉"):
             prefix = PAGE_IDS[name]
@@ -111,6 +121,7 @@ class Assistant:
         elif name == "仓库":
             state.variable("warehouse.role", page.role, str)
             state.variable("warehouse.query", page.query, str)
+            state.variable("warehouse.unknown", page.unknown, bool)
             page.refresh()
 
     def home(self, frame):
@@ -183,9 +194,7 @@ class Assistant:
         page = self.pages.get("快捷键")
         return page is not None and page[1].proc is not None
 
-    def show(self, name):
-        if name == self.active:
-            return
+    def ensure_page(self, name):
         if name not in self.pages:
             frame = tk.Frame(self.body, bg=BG)
             try:
@@ -216,6 +225,12 @@ class Assistant:
                 self.restore_page_preferences(name, page)
             except Exception:
                 self.ui_state.log.exception("Cannot restore preferences for %s", name)
+        return self.pages[name][1]
+
+    def show(self, name):
+        if name == self.active:
+            return
+        self.ensure_page(name)
         if not self.leave():
             return
         self.active = name
@@ -255,6 +270,7 @@ class Assistant:
         mode = hot.update_mode() if hot and update_work else None
         if mode:
             (update_work / "hotkeys").write_text(mode, encoding="ascii")
+        self.capture_session()
         self.ui_state.save()
         if self.leave():
             try:
