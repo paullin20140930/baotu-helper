@@ -118,8 +118,17 @@ class Updates:
         body.pack()
         ttk.Label(body, text=f"梦幻助手  v{self.current}  →  v{info['number']}",
                   font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w")
-        ttk.Label(body, text=info["notes"] or "此版本没有附加说明。", wraplength=420,
-                  justify="left").pack(anchor="w", pady=12)
+        ttk.Label(body, text="本次更新").pack(anchor="w", pady=(12, 4))
+        area = ttk.Frame(body)
+        area.pack(fill="x", pady=(0, 12))
+        notes = tk.Text(area, wrap="char", width=55, height=9, padx=8, pady=6,
+                        font=("Microsoft YaHei UI", 10), relief="flat", spacing3=4)
+        scroll = ttk.Scrollbar(area, command=notes.yview)
+        notes.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        notes.pack(fill="both", expand=True)
+        notes.insert("1.0", info["notes"] or "此版本没有附加说明。")
+        notes.configure(state="disabled")
         note = (f"下载约 {info['size']/1024**2:.1f} MB。校验后将关闭助手和快捷键并重启。"
                 "重启需要管理员权限。保留已保存的数据，并恢复快捷键开关状态。" if self.enabled else "源码环境仅支持检查版本，请通过 Windows 便携版安装更新。")
         ttk.Label(body, text=note, wraplength=420, justify="left").pack(anchor="w", pady=(0, 16))

@@ -55,6 +55,7 @@ jobs:
       - name: Package current sources with cached runtime
         if: steps.runtime.outputs.cache-hit == 'true'
         run: python tools/package_assistant.py --reuse-runtime
+      - run: python tools/release_notes.py
       - run: cp windows/smoke.py dist/smoke.py
       - uses: actions/upload-artifact@v4
         with:
@@ -62,6 +63,7 @@ jobs:
           path: |
             dist/MHXY-Win7-x64.zip
             dist/smoke.py
+            dist/release-notes.txt
           if-no-files-found: error
           compression-level: 0
 
@@ -96,4 +98,4 @@ jobs:
         run: |
           gh release create "$TAG" MHXY-Win7-x64.zip --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "梦幻助手 $TAG" \
-            --generate-notes
+            --notes-file release-notes.txt

@@ -42,7 +42,7 @@ def release(data, current):
         raise ValueError("发布包或 SHA-256 校验值尚未就绪，请稍后再试")
     if not 0 < asset["size"] <= 512 * 1024**2:
         raise ValueError("安装包大小异常")
-    return dict(number=tag[1:], notes=(data.get("body") or "")[:600],
+    return dict(number=tag[1:], notes=(data.get("body") or "").strip(),
                 digest=asset["digest"][7:], size=asset["size"],
                 url=f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}")
 
