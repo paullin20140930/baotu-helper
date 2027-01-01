@@ -71,13 +71,15 @@ class UpdateResumeTests(TestCase):
         hot.proc = Mock()
         hot.proc.poll.return_value = None
         hot.hwnd = 123
-        for code, expected in [(1, "on"), (2, "off"), (0, "off")]:
-            def respond(hwnd, msg, w, l, flags, ms, result):
-                self.assertEqual(msg, 0x8003)
-                result._obj.value = code
-                return bool(code)
-            dll.user32.SendMessageTimeoutW.side_effect = respond
-            self.assertEqual(hot.update_mode(), expected)
+        for pair in (None, {"A": (10, 1, "game"), "B": (20, 2, "game")}):
+            hot.pair = pair
+            for code, expected in [(1, "on"), (2, "off"), (0, "off")]:
+                def respond(hwnd, msg, w, l, flags, ms, result):
+                    self.assertEqual(msg, 0x8003)
+                    result._obj.value = code
+                    return bool(code)
+                dll.user32.SendMessageTimeoutW.side_effect = respond
+                self.assertEqual(hot.update_mode(), expected)
         hot.proc = None
         self.assertIsNone(hot.update_mode())
 
@@ -116,3 +118,20 @@ class UpdateResumeTests(TestCase):
         app.restore_hotkeys("on")
         popen.assert_called_once()
         self.assertEqual(app.active, "首页")
+
+    @patch("mhxy.game.window_pid", side_effect=lambda hwnd: {10: 1, 20: 2}[hwnd])
+    @patch("mhxy.desktop.subprocess.Popen")
+    def test_restore_fixed_pair_state_after_update(self, popen, pid):
+        app = Assistant.__new__(Assistant)
+        app.active = "首页"
+        hot = Hotkeys.__new__(Hotkeys)
+        hot.proc = None
+        hot.poll = Mock()
+        hot.pair = {"A": (10, 1, "game"), "B": (20, 2, "game")}
+        app.pages = {"快捷键": (Mock(), hot)}
+        popen.return_value.poll.return_value = None
+        app.restore_hotkeys("on")
+        self.assertEqual(popen.call_args.args[0][-5:], ["--pair", "10", "1", "20", "2"])
+        self.assertNotIn("--paused", popen.call_args.args[0])
+        hot.start(paused=True)
+        popen.assert_called_once()

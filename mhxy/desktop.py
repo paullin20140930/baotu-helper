@@ -383,8 +383,6 @@ class Hotkeys:
     def update_mode(self):
         if self.proc is None or self.proc.poll() is not None:
             return None
-        if self.pair is not None:  # Never restore a fixed session in automatic mode.
-            return None
         # Query the script directly, including when its status label is stale.
         if self.hwnd:
             state = ctypes.c_size_t()

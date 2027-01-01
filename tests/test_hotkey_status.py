@@ -60,7 +60,7 @@ class FixedWindowTests(unittest.TestCase):
         page.start()
         self.assertEqual(popen.call_args.args[0][-5:], ["--pair", "10", "1", "20", "2"])
         popen.return_value.poll.return_value = None
-        self.assertIsNone(page.update_mode())
+        self.assertEqual(page.update_mode(), "off")
         self.assertFalse(page.check_pair())
         self.assertIsNone(page.proc)
         self.assertNotIn("B", page.pair)
