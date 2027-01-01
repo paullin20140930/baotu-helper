@@ -1,8 +1,14 @@
 import io
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 from PIL import Image
 from .recognition import shape_feature, shape_distance, SHAPE_THRESHOLD, empty
+
+@lru_cache(maxsize=512)
+def icon_feature(blob):
+    return shape_feature(Image.open(io.BytesIO(blob)))
+
 
 class Store:
     def __init__(self, path):
@@ -20,7 +26,7 @@ class Store:
     def feedback(self, table):
         groups = {}
         for kind, blob in self.db.execute('SELECT kind,icon FROM '+table):
-            groups.setdefault(kind, []).append(shape_feature(Image.open(io.BytesIO(blob))))
+            groups.setdefault(kind, []).append(icon_feature(blob))
         return groups
 
     def match(self, f, templates, confirmed, rejected):
@@ -48,7 +54,6 @@ class Store:
             for kind in sorted(set(kinds)):
                 if self.db.execute('SELECT 1 FROM kinds WHERE id=?',(kind,)).fetchone():
                     result = self._rename(kind,name)
-            self.reclassify()
         return result
 
     def _rename(self, kind, name):
@@ -87,24 +92,15 @@ class Store:
             self.db.execute('DELETE FROM rejected WHERE kind=? AND icon=?',(kind,blob))
             self.db.execute('INSERT OR IGNORE INTO confirmed VALUES (?,?)',(kind,blob))
             self.db.execute('UPDATE slots SET kind=? WHERE role=? AND page=? AND slot=?',(kind,role,page,slot))
-            self.reclassify()
             replacement = self.db.execute("""SELECT icon FROM slots JOIN slot_images USING(role,page,slot)
                 WHERE kind=? AND icon<>? LIMIT 1""", (old,blob)).fetchone()
             if replacement:
                 self.db.execute("UPDATE kinds SET icon=? WHERE id=? AND icon=?", (replacement[0],old,blob))
 
-    def reclassify(self):
-        templates=self.templates(); confirmed=self.feedback('confirmed'); rejected=self.feedback('rejected')
-        for role,page,slot,blob in self.db.execute('SELECT role,page,slot,icon FROM slot_images').fetchall():
-            exact=self.db.execute('SELECT kind FROM confirmed WHERE icon=? ORDER BY kind LIMIT 1',(blob,)).fetchone()
-            kind=exact[0] if exact else self.match(shape_feature(Image.open(io.BytesIO(blob))),templates,confirmed,rejected)
-            if kind is not None:
-                self.db.execute('UPDATE slots SET kind=? WHERE role=? AND page=? AND slot=?',(kind,role,page,slot))
-
     def templates(self):
         groups = {}
         for i, blob in self.db.execute('SELECT id,icon FROM kinds UNION SELECT kind,icon FROM kind_samples WHERE kind IN (SELECT id FROM kinds) EXCEPT SELECT kind,icon FROM rejected'):
-            groups.setdefault(i, []).append(shape_feature(Image.open(io.BytesIO(blob))))
+            groups.setdefault(i, []).append(icon_feature(blob))
         for kind, in self.db.execute("SELECT DISTINCT kind FROM confirmed"):
             groups.setdefault(kind, [])
         return groups

@@ -56,6 +56,24 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
         assert not warehouse.tree.get_children()
         warehouse.clear_search()
         assert warehouse.query.get() == ""
+        # Exercise a full inventory in the disposable Windows profile.
+        from io import BytesIO
+        with BytesIO() as buf:
+            Image.new("RGB", (44, 44), "blue").save(buf, "PNG")
+            icon = buf.getvalue()
+        db = warehouse.store.db
+        with db:
+            db.executemany("INSERT INTO kinds VALUES (?,?,?)", [(1, "旧名称", icon), (2, "宝石", icon)])
+            slots = [(f"角色{i//400}", i//20 % 20 + 1, i % 20, i % 2 + 1) for i in range(2400)]
+            db.executemany("INSERT INTO slots VALUES (?,?,?,?)", slots)
+            db.executemany("INSERT INTO slot_images VALUES (?,?,?,?)",
+                           [(r, p, s, icon) for r, p, s, _ in slots])
+        def unexpected_templates():
+            raise AssertionError("Renaming must not reload all templates")
+        warehouse.store.templates = unexpected_templates
+        warehouse.store.rename(1, "月饼")
+        assert len(list(warehouse.store.inventory("角色1 月饼"))) == 200
+        del warehouse.store.templates
         warehouse.store.db.close()
 
     if name == "装备":
