@@ -247,7 +247,7 @@ UpdateHotkeyStatus() {
 
 #SuspendExempt
 
-#HotIf !WinActive("MHXY-Market-Selection")
+#HotIf !WinActive("MHXY-Market-Selection") && !WinActive("梦幻助手 · 计算器")
 $Esc:: {
     global Managed, StatusGui
     hwnd := StatusGui.Hwnd
@@ -289,12 +289,13 @@ ToggleHotkeys() {
 ~2::MarkTyping()
 ~3::MarkTyping()
 ~4::MarkTyping()
-#HotIf !PairA || WinActive("ahk_id " PairA)
+#HotIf !WinActive("梦幻助手 · 计算器") && (!PairA || WinActive("ahk_id " PairA))
 1::OperateAll("!q")
 2::OperateAll("!d")
 3::JoinTeam()
-#HotIf
+#HotIf !WinActive("梦幻助手 · 计算器")
 4::SelectFirstOption()
+#HotIf
 
 
 ; ====================

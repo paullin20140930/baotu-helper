@@ -46,6 +46,16 @@ class Floating:
         win.configure(bg="#142a39", padx=3, pady=3)
         win.geometry("-16+16")
         self.hot = self.row(self.toggle_hot)
+        self.calculator = None
+        icon = tk.Canvas(self.hot, width=24, height=24, bg="#142a39",
+                         highlightthickness=0, cursor="hand2")
+        icon.place(relx=1, rely=.5, anchor="e")
+        icon.create_rectangle(5, 3, 19, 21, outline="#83caff")
+        icon.create_rectangle(8, 6, 16, 9, fill="#83caff", outline="")
+        for x in (8, 12, 16):
+            for y in (13, 17):
+                icon.create_rectangle(x-1, y-1, x+1, y+1, fill="#83caff", outline="")
+        icon.bind("<Button-1>", self.show_calculator)
         self.market = self.row(self.toggle_market)
         self.yacha = self.row(None)
         self.key_status = self.row(None)
@@ -80,6 +90,14 @@ class Floating:
         row.bind("<B1-Motion>", move)
         row.bind("<ButtonRelease-1>", release)
         return row
+
+    def show_calculator(self, event):
+        from .calculator import open_calculator
+        if self.calculator is None or not self.calculator.winfo_exists():
+            self.calculator = open_calculator(self.app.root, self.window)
+        else:
+            self.calculator.lift()
+            self.calculator.focus_force()
 
     def toggle_hot(self):
         if self.app.hotkeys_running():
