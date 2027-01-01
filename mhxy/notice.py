@@ -59,15 +59,28 @@ class Notices:
         h, w = self.phrase.shape
         if gray.shape[0] < h or gray.shape[1] < w:
             return
-        scores = cv2.matchTemplate(gray, self.phrase, cv2.TM_CCOEFF_NORMED)
+        # The final 了 can wrap together with the map. Locate 夜叉跑到
+        # first, then verify either the complete phrase or a red continuation.
+        prefix = self.phrase[:, :58]
+        scores = cv2.matchTemplate(gray, prefix, cv2.TM_CCOEFF_NORMED)
         for y, x in zip(*np.where(scores >= .66)):
             x, y = int(x), int(y)
-            if y < 2 or y+15 > gray.shape[0] or x+w+38 > gray.shape[1]:
+            if y < 2 or y+15 > gray.shape[0]:
                 continue
             location = rgb[y-2:y+15, x+w-3:x+w+67]
-            red = location[:, 3:43].astype(np.int16)
-            if np.count_nonzero(red[:,:,0] - red[:,:,1:].max(axis=2) > 35) < 15:
-                continue
+            if (location.shape[1] < 41 or
+                    np.count_nonzero(red_ink(location[:, 3:43]) > 35) < 15 or
+                    cv2.matchTemplate(gray[y:y+h, x:x+w], self.phrase, cv2.TM_CCOEFF_NORMED)[0, 0] < .66):
+                if scores[y, x] < .80 or y+31 > len(gray):
+                    continue
+                # Detached chat starts at column zero. Allow 了 on either line.
+                line = rgb[y+14:y+31, :88]
+                ink = red_ink(line) > 35
+                columns = np.flatnonzero(ink.sum(axis=0) >= 2)
+                if not len(columns) or columns[0] > 22 or ink.sum() < 40:
+                    continue
+                start = max(0, int(columns[0])-2)
+                location = line[:, start:start+70]
             # Relative positions survive scrolling. Include the player above so
             # two simultaneous announcements in the same map stay distinct.
             previous = gray[y-18:y-2, max(0,x-12):x+130] if y >= 18 else None
@@ -232,11 +245,13 @@ def phrase_filter(disha=False):
     """Cheap priority hint only. Full readers still validate each message."""
     with np.load(Path(__file__).with_name("notice.npz")) as data:
         phrase = data["disha_phrase" if disha else "phrase"]
+    if not disha:
+        phrase = phrase[:, :58]
     h, w = phrase.shape
 
     def matches(rgb):
-        # Both phrases start near the system badge in the leftmost chat column.
-        strip = rgb[:, :w+125]
+        # Player names can push the Yacha phrase to the far right.
+        strip = rgb[:, :w+125] if disha else rgb
         if strip.shape[0] < h or strip.shape[1] < w:
             return False
         if disha:

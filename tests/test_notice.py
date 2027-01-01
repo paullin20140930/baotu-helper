@@ -30,6 +30,17 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(self.reader.update(self.chat, .4), [])
         self.reader.engine.assert_not_called()
 
+    def test_wrapped_notice_at_far_right(self):
+        from mhxy.notice import phrase_filter
+        frame = np.zeros((90, 427, 3), dtype=np.uint8)
+        frame[30:44, 361:419] = self.reader.phrase[:, :58, None]
+        self.assertEqual(phrase_filter()(frame), 1)
+        self.assertEqual(self.reader.update(frame, 0), [])
+        frame[46:58, 15:74, 0] = 220
+        self.reader.engine.return_value = ([["北俱芦洲", .99]], None)
+        self.assertEqual(self.reader.update(frame, .1), ["北俱芦洲"])
+        self.assertEqual(self.reader.update(frame[8:], .2), [])
+
     def test_real_red_templates_without_ocr(self):
         self.assertEqual(self.reader.update(self.chat, 0, screenshot=True), ["大唐境外", "花果山"])
         self.reader.engine.assert_not_called()
