@@ -27,6 +27,7 @@ class Warehouse:
         self.query = tk.StringVar()
         self.unknown = tk.BooleanVar()
         self.summary = tk.StringVar()
+        self.owner = None
         self.query_job = None
         self.last_query = ""
         self.before_search = set()
@@ -47,6 +48,9 @@ class Warehouse:
         bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
         style.configure("Warehouse.TEntry", padding=(10, 7))
         ttk.Label(bar, text="物品 / 分类 / 角色").pack(side="left")
+        self.owner_box = ttk.Combobox(bar, state="readonly", width=13)
+        self.owner_box.pack(side="right", padx=(8, 0))
+        self.owner_box.bind("<<ComboboxSelected>>", self.select_owner)
         self.search = SuggestEntry(bar, self.query, lambda: self.index.choices,
                                    self.show_results, width=18, style="Warehouse.TEntry",
                                    font=("Microsoft YaHei", 13))
@@ -130,7 +134,14 @@ class Warehouse:
         self.clear_search()
         return "break"
 
+    def select_owner(self, event):
+        i = self.owner_box.current()
+        self.owner = self.roles[i-1] if i > 0 else None
+        self.refresh()
+
     def clear_search(self):
+        self.owner = None
+        self.owner_box.current(0)
         self.unknown.set(False)
         self.query.set("")
         self.search.hide()
@@ -162,14 +173,14 @@ class Warehouse:
             self.tree.see(parent)
 
     def configure_columns(self):
-        key = self.overview, self.roles
+        key = self.overview, self.visible_roles
         if key == self.columns_key:
             return
         self.columns_key = key
         details = [("role", "角色", 120), ("page", "仓库页", 85),
                    ("slot", "位置", 115), ("count", "占用格数", 80)]
         roles = [(f"owner{i}", name, max(82, len(name)*15+20))
-                 for i, name in enumerate(self.roles)]
+                 for i, name in enumerate(self.visible_roles)]
         self.tree.configure(displaycolumns="#all")
         self.tree.configure(columns=[c[0] for c in details + roles])
         self.tree.heading("#0", text="物品（双击查看位置）" if self.overview else "物品（点击箭头展开位置）")
@@ -226,6 +237,10 @@ class Warehouse:
         self.index.load(self.store.db, changed)
         self.roles = tuple(sorted({row[0] for group in self.index.groups.values()
                                    for row in group.rows.values()}, key=order))
+        self.owner_box.configure(values=("全部角色",) + self.roles)
+        if self.owner not in self.roles:
+            self.owner = None
+        self.owner_box.current(self.roles.index(self.owner)+1 if self.owner else 0)
         self.search.values = self.entry.values = None
         self.hints = {k: g.hint for k, g in self.index.groups.items() if g.hint}
         # Keep detached results and their Tk images alive across searches.
@@ -287,10 +302,11 @@ class Warehouse:
         elif switching:
             opened = self.detail_open if not query else set()
             expand = bool(query)
+        self.visible_roles = (self.owner,) if self.owner else self.roles
         self.configure_columns()
         parents = []
         self.locations = {}
-        for kind, children in self.index.find(query, self.unknown.get()):
+        for kind, children in self.index.find(query, self.unknown.get(), self.owner):
             parent = f"kind:{kind}"
             parents.append(parent)
             displayed = () if self.overview else children
@@ -300,7 +316,7 @@ class Warehouse:
             counts = Counter(rows[child][0] for child in children)
             values = (f"{len(counts)} 个角色", "", "", len(children))
             if self.overview:
-                values += tuple(counts.get(role, "—") for role in self.roles)
+                values += tuple(counts.get(role, "—") for role in self.visible_roles)
             self.tree.item(parent, open=not self.overview and (expand or parent in opened), values=values)
             for child in children:
                 self.locations[child] = (*rows[child][:3], kind)
@@ -314,7 +330,7 @@ class Warehouse:
         self.last_query = query
         owners = len({loc[0] for loc in self.locations.values()})
         self.summary.set(f"{owners} 个角色 · {len(parents)} 类 · 占用 {len(self.locations)} 格" if parents else
-                         ("没有匹配项，试试清空查询" if query or self.unknown.get() else "暂无库存，请先录入角色"))
+                         ("没有匹配项，试试清空查询" if query or self.owner or self.unknown.get() else "暂无库存，请先录入角色"))
 
     def naming_choices(self):
         return self.store.names() + ITEM_NAMES

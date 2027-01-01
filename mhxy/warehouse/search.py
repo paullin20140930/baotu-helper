@@ -61,11 +61,12 @@ class Inventory:
              for value in (row[4], g.hint, row[0]) if value]))
         self.revision = db.total_changes
 
-    def find(self, query, unknown=False):
+    def find(self, query, unknown=False, owner=None):
         terms = query.casefold().split()
         for kind, group in self.groups.items():
             if unknown and group.name != "未知物品":
                 continue
-            ids = tuple(i for i, row in group.rows.items() if all(t in row[-1] for t in terms))
+            ids = tuple(i for i, row in group.rows.items()
+                        if (owner is None or owner == row[0]) and all(t in row[-1] for t in terms))
             if ids:
                 yield kind, ids

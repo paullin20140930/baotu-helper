@@ -271,3 +271,20 @@ class WarehouseUI(unittest.TestCase):
         p.search.delete("sel.first", "sel.last")
         p.search.insert(0, "金香玉")
         self.assertEqual(p.query.get(), "金香玉")
+
+    def test_owner_dropdown_is_exact_and_independent_of_recording(self):
+        p = self.page
+        p.role.set("角色乙")
+        p.store.db.execute("INSERT INTO slots VALUES ('角色甲2',1,1,1)")
+        p.refresh()
+        p.owner_box.current(p.roles.index("角色甲")+1)
+        p.owner_box.event_generate("<<ComboboxSelected>>")
+        p.query.set("金")
+        p.show_results()
+        self.assertEqual(len(p.locations), 1)
+        self.assertEqual(p.role.get(), "角色乙")
+        p.view_button.invoke()
+        self.assertEqual(p.visible_roles, ("角色甲",))
+        p.clear_search()
+        self.assertEqual(len(p.locations), 5)
+        self.assertEqual(p.owner_box.get(), "全部角色")
