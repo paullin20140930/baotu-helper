@@ -969,7 +969,11 @@ def _close_window(user, hwnd, client, pid, title, debug, log):
         log("重新识别", f"box={box}, tabs={row[1]}")
 
 
-def _split_exit_window(user, hwnd, target, tracked, log):
+class _ExitRetryable(_ExitInterrupted):
+    """A pre-action obstacle may clear after other selected windows close."""
+
+
+def _split_exit_window(user, hwnd, target, tracked, log, debug=None):
     """Detach only from an explicitly authorized source; fail closed on ambiguity."""
     from PIL import ImageGrab
     path, pid, _ = target
@@ -983,14 +987,21 @@ def _split_exit_window(user, hwnd, target, tracked, log):
         time.sleep(.35)
         if not valid(h) or user.GetForegroundWindow() != h:
             raise _ExitInterrupted("拆分前台校验失败")
-    def read(h):
+    def read(h, initial=False):
         if not valid(h) or user.GetForegroundWindow() != h:
             raise _ExitInterrupted("拆分窗口身份或前台变化")
         box = bounds(user, wintypes.HWND(h))
         if not box: raise _ExitInterrupted("无法获取拆分窗口位置")
         l,t,r,b = box
-        row = _exit_strip(ImageGrab.grab(bbox=(l,t,r,min(b,t+85)), all_screens=True))
-        if not row: raise _ExitInterrupted("无法确认完整 Tab 栏")
+        image = ImageGrab.grab(bbox=(l,t,r,min(b,t+85)), all_screens=True)
+        row = _exit_strip(image, log if initial else None)
+        if not row:
+            if debug:
+                debug.snapshot(h, "split_unrecognized_tabs", image)
+            # Only the initial read is safe to retry. A failed post-drag
+            # verification must not authorize further unverified detachments.
+            error = _ExitRetryable if initial else _ExitInterrupted
+            raise error("无法确认完整 Tab 栏")
         return box,row
     def all_handles():
         found = {}
@@ -1014,7 +1025,7 @@ def _split_exit_window(user, hwnd, target, tracked, log):
                 found.add(h)
         return found
     activate(hwnd)
-    box,row = read(hwnd)
+    box,row = read(hwnd, initial=True)
     while len(row[1]) > 1:
         n = len(row[1]); closes = row[1]
         old = clients(); old_handles = all_handles(); old_children = children(hwnd)
@@ -1032,7 +1043,7 @@ def _split_exit_window(user, hwnd, target, tracked, log):
                 if rect and rect[0]<=a<rect[2] and rect[1]<=b<rect[3]: return False
             return True
         dest = next(((a,b) for a,b in options if safe_dest(a,b)),None)
-        if not dest: raise _ExitInterrupted("无安全拖出空间，请手动拆分")
+        if not dest: raise _ExitRetryable("无安全拖出空间，稍后重试")
         if read(hwnd) != (box,row) or clients() != old:
             raise _ExitInterrupted("拖动前状态变化")
         child = user.WindowFromPoint(wintypes.POINT(sx,sy))
@@ -1101,58 +1112,59 @@ def close_clients(selected, client, debug=None, tracked=None):
         if debug: debug.record(key,detail)
     report("退出白名单",repr(original))
     blocked=set()
-    for hwnd,target in original.items():
-        try:
-            if target[0]!=client: raise _ExitInterrupted("路径不匹配")
-            _split_exit_window(user,hwnd,target,tracked,lambda k,d: report(f"退出 {hwnd} {k}",d))
-        except Exception as exc:
-            blocked.add(hwnd)
-            report(f"退出 {hwnd} 拆分停止",str(exc))
-            # The original selected HWND remains authorized. Only recover it
-            # if it is now independently verified as a single-tab window.
-            try:
-                from PIL import ImageGrab
-                handle=wintypes.HWND(hwnd)
-                if window_pid(hwnd)==target[1] and identity(hwnd)==target[0]:
-                    user.BringWindowToTop(handle); user.SetForegroundWindow(handle)
-                    time.sleep(.35)
-                    box=bounds(user,handle)
-                    if box and user.GetForegroundWindow()==hwnd:
-                        l,t,r,b=box
-                        row=_exit_strip(ImageGrab.grab(bbox=(l,t,r,min(b,t+85)),all_screens=True))
-                        if row and len(row[1])==1:
-                            blocked.discard(hwnd)
-                            report(f"退出 {hwnd} 拆分恢复","原选中窗口已确认单 Tab，保留退出资格")
-            except Exception as recovery:
-                report(f"退出 {hwnd} 拆分恢复失败",str(recovery))
-    pending={h:t for h,t in tracked.items() if h not in blocked}
+    pending=dict(original)
     idle=0
-    for round_no in range(1,7):
-        report("退出轮次",f"{round_no}/6, 剩余目标={list(pending)}")
-        before=set(pending)
-        for hwnd,target in list(pending.items()):
-            path,pid,_=target
-            def log(k,d): report(f"退出 {hwnd} {k}",d)
-            try:
-                if path==client and window_pid(hwnd)==pid and identity(hwnd)==path:
-                    _close_window(user,hwnd,client,pid,caption(hwnd),debug,log)
-            except Exception:
-                log("异常",traceback.format_exc().strip())
-            # Same two-sample visibility rule as final UI verification.
-            hidden=set()
-            deadline=time.monotonic()+2
-            while True:
-                remaining,hidden,reasons=_exit_status(user,{hwnd:target},client,debug,hidden)
-                if not remaining:
-                    pending.pop(hwnd,None); log("退出进展",reasons[hwnd]); break
-                if time.monotonic()>=deadline: break
-                time.sleep(.25)
-        if not pending: break
-        idle=idle+1 if set(pending)==before else 0
-        if idle>=2:
-            report("退出重试结束","连续两轮无已验证进展"); break
-        time.sleep(.8)
-    report("退出任务结束",f"未确认目标={list(pending)}, 拆分停止={list(blocked)}")
+    try:
+        for round_no in range(1,7):
+            report("退出轮次",f"{round_no}/6, 剩余目标={list(pending)}")
+            ready=[]
+            known=set(tracked)
+            closed=0
+            for hwnd,target in list(pending.items()):
+                path,pid,_=target
+                def log(k,d): report(f"退出 {hwnd} {k}",d)
+                try:
+                    if path!=client or window_pid(hwnd)!=pid or identity(hwnd)!=path:
+                        raise _ExitInterrupted("窗口身份或路径变化")
+                    _split_exit_window(user,hwnd,target,tracked,log,debug)
+                    ready.append(hwnd)
+                except _ExitRetryable as exc:
+                    log("拆分延期",str(exc))
+                except Exception as exc:
+                    blocked.add(hwnd)
+                    pending.pop(hwnd,None)
+                    log("拆分停止",str(exc))
+            # Only positively verified detachments enter the authorized list.
+            # Newly detached windows are already verified as single-tab; the
+            # close routine independently checks that again before WM_CLOSE.
+            for hwnd in tracked:
+                if hwnd not in known:
+                    pending[hwnd]=tracked[hwnd]
+                    ready.append(hwnd)
+            for hwnd in ready:
+                target=pending[hwnd]
+                path,pid,_=target
+                def log(k,d): report(f"退出 {hwnd} {k}",d)
+                try:
+                    if path==client and window_pid(hwnd)==pid and identity(hwnd)==path:
+                        _close_window(user,hwnd,client,pid,caption(hwnd),debug,log)
+                except Exception:
+                    log("异常",traceback.format_exc().strip())
+                hidden=set()
+                deadline=time.monotonic()+2
+                while True:
+                    remaining,hidden,reasons=_exit_status(user,{hwnd:target},client,debug,hidden)
+                    if not remaining:
+                        pending.pop(hwnd,None); closed+=1; log("退出进展",reasons[hwnd]); break
+                    if time.monotonic()>=deadline: break
+                    time.sleep(.25)
+            if not pending: break
+            idle = 0 if closed or set(tracked)-known else idle+1
+            if idle>=2:
+                report("退出重试结束","连续两轮无已验证进展"); break
+            time.sleep(.8)
+    finally:
+        report("退出任务结束",f"未确认目标={list(pending)}, 拆分停止={list(blocked)}")
 
 
 def layout(area, count):
