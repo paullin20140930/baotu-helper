@@ -219,6 +219,21 @@ class WarehouseUI(unittest.TestCase):
             tree.event_generate("<<WarehouseRename>>")
             ask.assert_called_once()
 
+    def test_dismiss_suggestions_on_blank_click(self):
+        p = self.page
+        p.record_button.invoke()
+        self.root.update_idletasks()
+        for entry in (p.search, p.entry):
+            entry.show()
+            self.assertTrue(entry.menu.winfo_manager())
+            p.frame.event_generate("<ButtonPress-1>", x=1, y=1)
+            self.assertFalse(entry.menu.winfo_manager())
+            entry.show()
+            self.root.update_idletasks()
+            x, y, width, height = entry.menu.bbox(0)
+            entry.menu.event_generate("<ButtonPress-1>", x=x+2, y=y+height//2)
+            self.assertTrue(entry.get())
+
     def test_f2_moves_only_selected_slot(self):
         p = self.page
         db = p.store.db

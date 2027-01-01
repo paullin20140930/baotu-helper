@@ -107,6 +107,7 @@ class Warehouse:
         self.tree.bind("<Return>", self.open_selection)
         self.tree.bind("<Control-c>", self.copy_locations)
         self.tree.bind("<Double-1>", self.double_click)
+        frame.winfo_toplevel().bind("<ButtonPress-1>", self.dismiss_suggestions, add="+")
         self.search.bind("<Escape>", self.escape_search)
         self.bind_search(frame)
         self.refresh()
@@ -168,6 +169,11 @@ class Warehouse:
             self.tree.focus(rows[0])
             self.tree.selection_set(rows[0])
             self.tree.see(rows[0])
+
+    def dismiss_suggestions(self, event):
+        for entry in (self.search, self.entry):
+            if event.widget not in (entry, entry.menu):
+                entry.hide()
 
     def toggle_overview(self, parent=None):
         self.overview = not self.overview
