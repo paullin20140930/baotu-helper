@@ -85,6 +85,7 @@ class UpdateResumeTests(TestCase):
     def test_update_saves_mode_and_recovers_from_detach_failure(self, detach):
         app = Assistant.__new__(Assistant)
         app.updates = SimpleNamespace(installing=False)
+        app.ui_state = Mock()
         hot = Mock(proc=None)
         hot.update_mode.return_value = "on"
         app.pages = {"快捷键": (Mock(), hot)}
