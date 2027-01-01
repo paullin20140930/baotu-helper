@@ -23,8 +23,9 @@ class SuggestEntry(ttk.Entry):
         self.variable, self.choices, self.submit = variable, choices, submit
         self.values = None
         self.inline = inline
+        self.chosen = False
         self.menu = tk.Listbox(parent if inline else self.winfo_toplevel(), exportselection=False, takefocus=False,
-                               activestyle="none", selectbackground="#08766e",
+                               activestyle="none", selectbackground="#1769c2" if inline else "#08766e",
                                selectforeground="white", font=("Microsoft YaHei UI", 10))
         self.menu.bind("<Button-1>", self.choose_mouse)
         self.bind("<Down>", lambda e: self.move(1))
@@ -43,6 +44,7 @@ class SuggestEntry(ttk.Entry):
             self.menu.destroy()
 
     def changed(self, *args):
+        self.chosen = False
         if self.inline or self.focus_get() == self:
             self.show()
 
@@ -78,6 +80,7 @@ class SuggestEntry(ttk.Entry):
             return "break"
 
     def move(self, step):
+        self.chosen = False
         if not self.menu.winfo_manager():
             self.show()
         if self.menu.winfo_manager() and self.menu.size():
@@ -97,12 +100,19 @@ class SuggestEntry(ttk.Entry):
         return "break"
 
     def choose(self, index):
-        self.variable.set(self.menu.get(index))
+        name = self.menu.get(index)
+        self.variable.set(name)
+        if self.inline:
+            # The variable trace rebuilds the filtered list before set() returns.
+            selected = self.menu.get(0, "end").index(name)
+            self.menu.selection_set(selected)
+            self.menu.see(selected)
+            self.chosen = True
         self.icursor("end")
         self.hide()
 
     def accept(self, event):
-        if self.menu.winfo_manager() and self.menu.curselection():
+        if not self.chosen and self.menu.winfo_manager() and self.menu.curselection():
             self.choose(self.menu.curselection()[0])
         else:
             self.hide()

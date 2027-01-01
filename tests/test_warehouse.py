@@ -381,6 +381,7 @@ class WarehouseUI(unittest.TestCase):
         p.tree.selection_set("kind:1", "kind:2")
         states = []
         layout = []
+        chosen = []
         def type_names():
             dialog = next(w for w in p.frame.winfo_children() if isinstance(w, tk.Toplevel))
             try:
@@ -400,6 +401,14 @@ class WarehouseUI(unittest.TestCase):
                     else:
                         entry.delete(0, "end")
                     states.append(entry.menu.get(0, "end"))
+                entry.variable.set("金")
+                self.root.update_idletasks()
+                idx = entry.menu.get(0, "end").index("金香玉")
+                x, y, width, height = entry.menu.bbox(idx)
+                entry.menu.event_generate("<ButtonPress-1>", x=x+4, y=y+height//2)
+                chosen.append((entry.get(), entry.menu.curselection(), entry.menu.cget("selectbackground")))
+                entry.insert("end", "无")
+                chosen.append(entry.menu.curselection())
             finally:
                 dialog.destroy()
         self.root.after(150, type_names)
@@ -411,6 +420,7 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(states[2], ())
         self.assertEqual(states[3], states[1])
         self.assertIn("九转回魂丹", states[4])
+        self.assertEqual(chosen, [("金香玉", (0,), "#1769c2"), ()])
 
     def test_role_overview_and_detail(self):
         p = self.page
