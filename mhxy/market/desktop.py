@@ -10,6 +10,7 @@ from queue import Empty, Queue
 from threading import Thread
 import tkinter as tk
 from tkinter import ttk
+from ..text_search import rank
 from ..dialogs import filedialog, messagebox, center_dialog
 
 from PIL import ImageGrab, ImageTk
@@ -648,13 +649,13 @@ class Market:
         self.visible = []
         for path, (rows, _) in self.scans.items():
             for index, (kind, name, price) in enumerate(rows):
-                if self.search.get().strip() in name:
+                if rank(name, self.search.get().strip()) < 2:
                     self.details.insert("", "end", iid=str(len(self.visible)),
                                         values=(name, "出售" if kind == "sell" else "求购", price, path.name))
                     self.visible.append((path, index))
         self.table.delete(*self.table.get_children())
         for i, (name, action, sell, buy, best, mid, target, sellers, buyers) in enumerate(self.rows):
-            if self.search.get().strip() not in name:
+            if rank(name, self.search.get().strip()) == 2:
                 continue
             tag = "stripe" if i % 2 else ""
             if action.startswith("建议秒卖"):

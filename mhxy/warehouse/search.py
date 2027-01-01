@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 import re
 
+from ..text_search import rank
 from .catalog import suggest_name
 from .quantity import quantity
 
@@ -68,6 +69,6 @@ class Inventory:
             if unknown and group.name != "未知物品":
                 continue
             ids = tuple(i for i, row in group.rows.items()
-                        if (owner is None or owner == row[0]) and all(t in row[-1] for t in terms))
+                        if (owner is None or owner == row[0]) and all(rank(row[-1], t) < 2 for t in terms))
             if ids:
                 yield kind, ids

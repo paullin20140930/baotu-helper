@@ -2,14 +2,18 @@
 import tkinter as tk
 from tkinter import ttk
 
+from ..text_search import rank
 from ..dialogs import center_dialog
 
 
 def suggestions(values, text, limit=6):
     needle = text.strip().casefold()
-    matches = [value for value in dict.fromkeys(values) if needle in value.casefold()]
-    # Keep recency/frequency order within the prefix and substring groups.
-    matches.sort(key=lambda value: not value.casefold().startswith(needle))
+    prefixes, others = [], []
+    for value in dict.fromkeys(values):
+        score = rank(value, needle)
+        if score < 2:
+            (prefixes if score == 0 else others).append(value)
+    matches = prefixes + others
     return matches[:limit]
 
 

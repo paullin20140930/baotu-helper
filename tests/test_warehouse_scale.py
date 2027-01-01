@@ -50,6 +50,6 @@ class ScaleTests(unittest.TestCase):
         queries = []
         store.db.set_trace_callback(queries.append)
         with patch("mhxy.warehouse.search.suggest_name", side_effect=AssertionError):
-            for text, n in [("红宝", 100), ("宝石", 200), ("角色0 蓝", 17), ("", 2400), ("不存在", 0)]:
+            for text, n in [("红宝", 100), ("宝石", 200), ("角色0 蓝", 17), ("jueSe0 lanbao", 17), ("", 2400), ("不存在", 0)]:
                 self.assertEqual(sum(len(ids) for _, ids in index.find(text)), n)
         self.assertEqual(queries, [])

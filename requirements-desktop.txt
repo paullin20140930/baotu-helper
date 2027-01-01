@@ -3,3 +3,4 @@ Pillow==10.4.0
 opencv-python==4.8.1.78
 onnxruntime==1.14.1
 rapidocr-onnxruntime==1.4.4
+pypinyin==0.53.0

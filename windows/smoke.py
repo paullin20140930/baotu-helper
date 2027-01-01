@@ -73,7 +73,7 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
         warehouse.store.templates = unexpected_templates
         warehouse.store.rename(1, "月饼")
         assert len(list(warehouse.store.inventory("角色1 月饼"))) == 200
-        warehouse.query.set("角色1 月饼")
+        warehouse.query.set("角色1 yuebing")
         warehouse.show_results()
         assert len(warehouse.locations) == 200 and warehouse.tree.item("kind:1", "open")
         assert warehouse.tree.item(next(iter(warehouse.locations)), "image")

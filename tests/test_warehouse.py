@@ -101,6 +101,13 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(len(p.locations), 4)
         p.leave()
 
+    def test_pinyin(self):
+        for term in ("hua", "HuaDou", "hd", "dou", "花"):
+            self.assertEqual(suggestions(["酒", "花豆"], term), ["花豆"])
+        self.page.query.set("jinxiang")
+        self.page.show_results()
+        self.assertEqual(len(self.page.locations), 2)
+
     def test_dialog_can_cancel(self):
         def cancel():
             for win in self.page.frame.winfo_children():
