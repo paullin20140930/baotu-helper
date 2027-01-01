@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import re
 
 from .catalog import suggest_name
+from .quantity import quantity
 
 
 def order(text):
@@ -49,7 +50,7 @@ class Inventory:
                 group.hint = suggest_name(group.icon)
             iid = f"slot:{kind}:{page}:{slot}:{role}"
             key = "\n".join([group.name, group.hint, item or "", role]).casefold()
-            group.rows[iid] = (role, page, slot, icon, item, key)
+            group.rows[iid] = (role, page, slot, icon, item, quantity(icon), key)
         for kind, group in self.groups.items():
             if changed is None or kind in changed:
                 group.rows = dict(sorted(group.rows.items(),

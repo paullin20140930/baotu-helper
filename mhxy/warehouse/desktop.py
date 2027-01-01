@@ -18,6 +18,12 @@ from ..game import identity, caption
 from .recognition import locate, cells, distance, selected_tab
 from .store import Store
 
+def stack_total(known, uncertain):
+    if uncertain:
+        return f"{known}+?" if known else "待核"
+    return known
+
+
 class Warehouse:
     def __init__(self, frame):
         self.frame=frame
@@ -178,7 +184,7 @@ class Warehouse:
             return
         self.columns_key = key
         details = [("role", "角色", 120), ("page", "仓库页", 85),
-                   ("slot", "位置", 115), ("count", "占用格数", 80)]
+                   ("slot", "位置", 115), ("count", "数量", 82)]
         roles = [(f"owner{i}", name, max(82, len(name)*15+20))
                  for i, name in enumerate(self.visible_roles)]
         self.tree.configure(displaycolumns="#all")
@@ -269,10 +275,10 @@ class Warehouse:
             if group.hint:
                 label += " · 建议 " + group.hint
             put(parent, "", label, group.icon, ("", "", "", len(group.rows)), "category")
-            for child, (role, page, slot, icon, item, _) in group.rows.items():
+            for child, (role, page, slot, icon, item, qty, _) in group.rows.items():
                 title = item or ("位置" if icon else "缺少原图")
                 put(child, parent, title, icon,
-                    (role, f"仓库 {page}", f"{slot//5+1} 行  {slot%5+1} 列", 1), "detail")
+                    (role, f"仓库 {page}", f"{slot//5+1} 行  {slot%5+1} 列", qty or "待核"), "detail")
         removed = self.nodes.keys() - nodes.keys()
         # Hidden children are detached from their parent in Tk.
         for prefix in ("slot:", "kind:"):
@@ -305,6 +311,7 @@ class Warehouse:
         self.visible_roles = (self.owner,) if self.owner else self.roles
         self.configure_columns()
         parents = []
+        total = uncertain = 0
         self.locations = {}
         for kind, children in self.index.find(query, self.unknown.get(), self.owner):
             parent = f"kind:{kind}"
@@ -313,13 +320,22 @@ class Warehouse:
             if self.tree.get_children(parent) != displayed:
                 self.tree.set_children(parent, *displayed)
             rows = self.index.groups[kind].rows
-            counts = Counter(rows[child][0] for child in children)
-            values = (f"{len(counts)} 个角色", "", "", len(children))
-            if self.overview:
-                values += tuple(counts.get(role, "—") for role in self.visible_roles)
-            self.tree.item(parent, open=not self.overview and (expand or parent in opened), values=values)
+            counts = Counter()
+            missing = set()
             for child in children:
-                self.locations[child] = (*rows[child][:3], kind)
+                role, page, slot, _, _, qty, _ = rows[child]
+                self.locations[child] = (role, page, slot, kind)
+                counts[role] += qty or 0
+                if qty is None:
+                    missing.add(role)
+                    uncertain += 1
+            subtotal = sum(counts.values())
+            total += subtotal
+            values = (f"{len(counts)} 个角色", "", f"{len(children)} 格", stack_total(subtotal, missing))
+            if self.overview:
+                values += tuple(stack_total(counts[role], role in missing) if role in counts else "—"
+                                for role in self.visible_roles)
+            self.tree.item(parent, open=not self.overview and (expand or parent in opened), values=values)
         if self.tree.get_children() != tuple(parents):
             self.tree.set_children("", *parents)
         visible = set(parents) if self.overview else set(parents) | self.locations.keys()
@@ -329,7 +345,8 @@ class Warehouse:
             self.tree.yview_moveto(0)
         self.last_query = query
         owners = len({loc[0] for loc in self.locations.values()})
-        self.summary.set(f"{owners} 个角色 · {len(parents)} 类 · 占用 {len(self.locations)} 格" if parents else
+        units = f"{total}+? 件" if uncertain and total else ("数量待核" if uncertain else f"{total} 件")
+        self.summary.set(f"{owners} 个角色 · {len(parents)} 类 · {len(self.locations)} 格 · {units}" if parents else
                          ("没有匹配项，试试清空查询" if query or self.owner or self.unknown.get() else "暂无库存，请先录入角色"))
 
     def naming_choices(self):

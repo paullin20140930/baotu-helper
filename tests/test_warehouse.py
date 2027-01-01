@@ -230,11 +230,11 @@ class WarehouseUI(unittest.TestCase):
         self.assertTrue(p.overview)
         self.assertEqual(set(p.roles), {"角色甲", "角色乙"})
         self.assertEqual(p.tree.get_children("kind:1"), ())
-        self.assertEqual(int(p.tree.set("kind:1", "count")), 2)
+        self.assertEqual(p.tree.set("kind:1", "count"), "待核")
         p.query.set("金 乙")
         p.show_results()
         for i, role in enumerate(p.roles):
-            self.assertEqual(str(p.tree.set("kind:1", f"owner{i}")), "1" if role == "角色乙" else "—")
+            self.assertEqual(str(p.tree.set("kind:1", f"owner{i}")), "待核" if role == "角色乙" else "—")
         p.open_selection(None)
         self.assertFalse(p.overview)
         self.assertEqual(p.tree.get_children("kind:1"), ("slot:1:2:6:角色乙",))
@@ -247,6 +247,8 @@ class WarehouseUI(unittest.TestCase):
         with p.store.db:
             p.store.db.executemany("INSERT INTO slots VALUES (?,?,?,?)",
                                    [(role, 1, 0, 1) for role in ("角色丙", "角色丁", "角色戊")])
+            p.store.db.execute("""INSERT INTO slot_images
+                SELECT role,page,slot,icon FROM slots JOIN kinds ON kind=id""")
         p.refresh()
         sql = []
         p.store.db.set_trace_callback(sql.append)
@@ -288,3 +290,25 @@ class WarehouseUI(unittest.TestCase):
         p.clear_search()
         self.assertEqual(len(p.locations), 5)
         self.assertEqual(p.owner_box.get(), "全部角色")
+
+    def test_stack_totals_with_filter_and_missing_photo(self):
+        from tests.test_warehouse_quantity import badges, png
+        p = self.page
+        images = badges()
+        with p.store.db:
+            p.store.db.execute("INSERT INTO slot_images VALUES ('角色甲',1,0,?)", (png(images[0]),))
+        p.query.set("金香玉")
+        p.refresh()
+        self.assertEqual(p.tree.set("kind:1", "count"), "998+?")
+        with p.store.db:
+            p.store.db.execute("INSERT INTO slot_images VALUES ('角色乙',2,6,?)", (png(images[1]),))
+        p.refresh()
+        self.assertEqual(int(p.tree.set("kind:1", "count")), 1992)
+        self.assertEqual(int(p.tree.set("slot:1:2:6:角色乙", "count")), 994)
+        self.assertIn("2 格 · 1992 件", p.summary.get())
+        with patch("mhxy.warehouse.search.quantity", side_effect=AssertionError):
+            p.view_button.invoke()
+            p.owner_box.current(p.roles.index("角色乙")+1)
+            p.select_owner(None)
+            self.assertEqual(int(p.tree.set("kind:1", "owner0")), 994)
+            self.assertEqual(int(p.tree.set("kind:1", "count")), 994)
