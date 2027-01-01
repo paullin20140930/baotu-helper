@@ -27,6 +27,7 @@ class Inventory:
         self.choices = []
 
     def load(self, db, changed=None):
+        positions = {kind: i for i, kind in enumerate(self.groups)} if changed else {}
         if not changed or len(changed) > 900:
             changed = None
             self.groups.clear()
@@ -56,7 +57,8 @@ class Inventory:
             if changed is None or kind in changed:
                 group.rows = dict(sorted(group.rows.items(),
                                   key=lambda pair: (order(pair[1][0]), pair[1][1:3])))
-        self.groups = dict(sorted(self.groups.items(), key=lambda pair: (order(pair[1].name), pair[0])))
+        self.groups = dict(sorted(self.groups.items(), key=lambda pair: (
+            positions.get(pair[0], len(positions)), order(pair[1].name), pair[0])))
         self.choices = list(dict.fromkeys(
             [g.name for g in self.groups.values() if g.rows and g.name != "未知物品"] +
             [value for g in self.groups.values() for row in g.rows.values()

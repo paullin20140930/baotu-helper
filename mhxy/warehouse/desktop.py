@@ -297,7 +297,7 @@ class Warehouse:
             self.before_search = opened
         if not query and self.last_query:
             opened = self.before_search
-        expand = bool(query and (query != self.last_query or changed))
+        expand = bool(query and query != self.last_query)
         selected = self.tree.selection()
         focused = self.tree.focus()
         if force or self.index.revision != self.store.db.total_changes:

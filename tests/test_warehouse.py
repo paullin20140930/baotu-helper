@@ -143,11 +143,16 @@ class WarehouseUI(unittest.TestCase):
         fill(p.store)
         p.refresh(force=True)
         self.assertEqual(len(p.locations), 2400)
+        self.root.update_idletasks()
+        p.tree.yview_moveto(0.4)
+        self.root.update_idletasks()
         p.tree.selection_set("kind:1")
-        with patch("mhxy.warehouse.desktop.ask_item", return_value="月饼"), \
+        before = p.tree.get_children(), p.tree.yview()
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="超级月饼"), \
                 patch.object(p.tree, "delete", side_effect=AssertionError), \
                 patch.object(p.tree, "insert", side_effect=AssertionError):
             p.rename()
+        self.assertEqual((p.tree.get_children(), p.tree.yview()), before)
         sql = []
         p.store.db.set_trace_callback(sql.append)
         with patch("mhxy.warehouse.desktop.Image.open", side_effect=AssertionError):
