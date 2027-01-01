@@ -4,6 +4,8 @@ import io
 import os
 from pathlib import Path
 import re
+import numpy as np
+from .automatic import AutoScan
 import tkinter as tk
 from tkinter import ttk
 from ..dialogs import messagebox
@@ -13,7 +15,7 @@ from PIL import Image, ImageTk
 from ..capture import capture_region
 from ..game import identity, caption
 from ..ocr import create_engine, extract_texts
-from .recognition import locate, cells, feature, distance
+from .recognition import locate, cells, distance
 from .store import Store
 
 class Warehouse:
@@ -21,7 +23,7 @@ class Warehouse:
         self.frame=frame
         self.store=Store(Path(os.environ.get('APPDATA') or Path.home())/'MHXY'/'warehouse.sqlite3')
         self.running=False; self.job=None; self.engine=None
-        self.role=tk.StringVar(); self.status=tk.StringVar(value='输入角色名，开始后手动翻页；鼠标移出仓库格子。')
+        self.role=tk.StringVar(); self.status=tk.StringVar(value='建议先打开仓库 1。一键录入后 3 秒内切回游戏，移动鼠标可中止。')
         self.query = tk.StringVar()
         self.unknown = tk.BooleanVar()
         self.summary = tk.StringVar()
@@ -38,7 +40,9 @@ class Warehouse:
         ttk.Label(bar, text="角色名").pack(side="left")
         self.entry = SuggestEntry(bar, self.role, self.store.roles, width=17)
         self.entry.pack(side="left", padx=6)
-        self.start_button = ttk.Button(bar, text="开始录入", command=self.start)
+        self.auto_button = ttk.Button(bar, text="一键录入", command=lambda: self.start(True))
+        self.auto_button.pack(side="left", padx=3)
+        self.start_button = ttk.Button(bar, text="手动录入", command=self.start)
         self.start_button.pack(side="left", padx=3)
         self.stop_button = ttk.Button(bar, text="结束录入", command=self.stop, state="disabled")
         self.stop_button.pack(side="left", padx=3)
@@ -235,7 +239,7 @@ class Warehouse:
         except ValueError as exc:messagebox.showerror('纠错失败',str(exc),parent=self.frame)
         else:self.photos.clear()
         self.refresh()
-    def start(self):
+    def start(self, automatic=False):
         if self.running:return
         if not self.role.get().strip():
             self.status.set("请先输入角色名")
@@ -244,8 +248,61 @@ class Warehouse:
         self.entry.hide()
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
-        self.running=True; self.entry.configure(state='disabled'); self.bound=None; self.previous=None; self.saved=None; self.seen=set(); self.update_progress(); self.progress.set('本轮尚未录入'); self.status.set('切回该角色游戏，打开物品仓库并手动翻页。'); self.tick()
+        self.auto_button.configure(state="disabled")
+        self.running = True
+        self.entry.configure(state="disabled")
+        self.bound = self.previous = self.saved = None
+        self.seen = set()
+        self.update_progress()
+        self.progress.set("本轮尚未录入")
+        if automatic:
+            self.status.set("3 秒内切回目标游戏并打开仓库，随后请勿移动鼠标。")
+            self.job = self.frame.after(3000, self.begin_auto)
+        else:
+            self.status.set("切回该角色游戏，打开物品仓库并手动翻页。")
+            self.tick()
+
+    def begin_auto(self):
+        self.auto = AutoScan()
+        self.auto_tick()
+
+    def auto_tick(self):
+        self.job = None
+        if not self.running:
+            return
+        def save(page, items):
+            self.store.save(self.role.get().strip(), page, items)
+            self.seen.add(page)
+        try:
+            reason = ("助手对话框已打开" if self.frame.grab_current() else
+                      self.auto.tick(self.read_page, save))
+        except Exception as exc:
+            reason = "已中止：" + str(exc)
+        for i, tile in enumerate(self.tiles, 1):
+            if i in self.auto.visited:
+                tile.configure(bg="#697b90" if i in self.auto.skipped else "#194e4c", fg="white")
+        self.progress.set(f"已录入 {len(self.seen)} 页 · 跳过空仓 {len(self.auto.skipped)} 页 · 滚动 {self.auto.rolls}/20 次")
+        if reason:
+            self.stop()
+            self.status.set(reason)
+        else:
+            self.status.set("正在自动录入，移动鼠标或切换窗口可中止。")
+            self.job = self.frame.after(300, self.auto_tick)
+
+    def read_page(self, label):
+        if self.engine is None:
+            self.engine = create_engine(threads=1)
+        result = self.engine(np.asarray(label.resize((label.width*3, label.height*3)))[:, :, ::-1].copy())[0]
+        text = ''.join(extract_texts(result)).replace(' ', '')
+        match = re.fullmatch(r'仓库(\d{1,2})', text)
+        if match and 1 <= int(match[1]) <= 20:
+            return int(match[1])
+        self.status.set("无法确认仓库编号：" + text)
+
     def stop(self):
+        if self.running and self.seen:
+            self.refresh()
+        self.auto_button.configure(state="normal")
         self.start_button.configure(state="normal")
         self.stop_button.configure(state="disabled")
         self.running=False
@@ -278,14 +335,11 @@ class Warehouse:
         # Cursor and tooltip can contaminate cells; require pointer outside grid.
         point=wintypes.POINT();user.GetCursorPos(ctypes.byref(point))
         if rect.left+x-10<=point.x<=rect.left+x+263 and rect.top+y-10<=point.y<=rect.top+y+212:self.previous=None;return
-        import numpy as np
         sig=np.asarray(im.crop((x,y-30,x+253,y+202))).astype('int16')
         if self.previous is None or distance(sig,self.previous)>1.5:self.previous=sig;return
         if self.saved is not None and distance(sig,self.saved)<1.5:return
-        if self.engine is None:self.engine=create_engine()
-        result=self.engine(np.asarray(label.resize((label.width*3,label.height*3)))[:,:,::-1].copy())[0]
-        text=''.join(extract_texts(result)).replace(' ',''); match=re.fullmatch(r'仓库(\d{1,2})',text)
-        if not match or not 1<=int(match[1])<=20:self.status.set('无法确认仓库编号：'+text);return
+        page = self.read_page(label)
+        if page is None:return
         if user.GetForegroundWindow()!=hwnd or caption(hwnd)!=key[1]:self.previous=None;return
-        page=int(match[1]); self.bound=key; self.store.save(self.role.get().strip(),page,cells(im,origin)); self.saved=sig; self.seen.add(page); self.update_progress()
+        self.bound=key; self.store.save(self.role.get().strip(),page,cells(im,origin)); self.saved=sig; self.seen.add(page); self.update_progress()
         self.progress.set('本轮 %d/20：'%len(self.seen)+'、'.join(map(str,sorted(self.seen))));self.status.set('已录入仓库%d，请继续翻页'%page);self.refresh()

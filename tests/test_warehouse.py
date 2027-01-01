@@ -63,6 +63,17 @@ class WarehouseUI(unittest.TestCase):
         root.after(80, root.quit)
         root.mainloop()
 
+    def test_cancel_before_auto_capture(self):
+        p = self.page
+        p.role.set("角色甲")
+        p.auto_button.invoke()
+        self.assertTrue(p.running)
+        self.assertIsNotNone(p.job)
+        p.stop_button.invoke()
+        self.assertFalse(p.running)
+        self.assertIsNone(p.job)
+        self.assertFalse(p.auto_button.instate(["disabled"]))
+
     def test_role_and_search(self):
         p = self.page
         p.entry.move(1)
