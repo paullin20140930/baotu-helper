@@ -76,7 +76,7 @@ class SceneWindow:
 def watch_chat(stop, events, target, scene):
     try:
         import mss
-        notices = Notices(create_engine())
+        notices = Notices(create_engine(threads=1))
         with mss.mss() as screen:
             while not stop.is_set():
                 area = chat_region(target)
@@ -87,14 +87,21 @@ def watch_chat(stop, events, target, scene):
                         if maps:
                             scene.trigger()
                             events.put(("notice", maps))
-                stop.wait(.08)
+                stop.wait(.15)
     except Exception as exc:
         events.put(("chat_error", str(exc)))
 
 
+def scene_pause(mode, elapsed):
+    if mode == "梦魇夜叉":
+        # At most ~6.7 scans/s; even a slow inference must yield to the game.
+        return max(.06, .15-elapsed, elapsed*.5)
+    return max(0, .04-elapsed)
+
+
 def observe(stop, events, target, path, mode, filters=(), chat=False, scene=None):
     try:
-        detector = Tiandi(*filters) if mode == "天地" else Detector(create_engine())
+        detector = Tiandi(*filters) if mode == "天地" else Detector(create_engine(threads=1))
         if path:
             with Image.open(path) as image:
                 frame = image.convert("RGB")
@@ -120,10 +127,13 @@ def observe(stop, events, target, path, mode, filters=(), chat=False, scene=None
                 x, y, w, h = area
                 start = monotonic()
                 grab = screen.grab(dict(left=x, top=y, width=w, height=h))
-                hits = detector.detect(cv2.cvtColor(np.asarray(grab), cv2.COLOR_BGRA2RGB))
+                rgb = cv2.cvtColor(np.asarray(grab), cv2.COLOR_BGRA2RGB)
+                # Real-time OCR rotates over at most two new labels per scan.
+                # Screenshot tests remain exhaustive (limit=None above).
+                hits = detector.detect(rgb, limit=2) if mode == "梦魇夜叉" else detector.detect(rgb)
                 elapsed = monotonic() - start
                 events.put(("frame", area, hits, elapsed, getattr(detector, "names", [])))
-                stop.wait(max(0, .04-elapsed))
+                stop.wait(scene_pause(mode, elapsed))
     except Exception as exc:
         events.put(("error", str(exc)))
 
@@ -412,7 +422,7 @@ class Yacha:
                 self.drawn = visible
                 self.mark(self.area, [v[0] for v in visible], [v[1] for v in visible],
                           [v[2] for v in visible])
-        self.timer = self.frame.after(15, self.poll)
+        self.timer = self.frame.after(30 if self.mode == "梦魇夜叉" else 15, self.poll)
 
     def clear_marks(self):
         self.area = None

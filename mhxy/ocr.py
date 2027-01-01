@@ -1,6 +1,9 @@
-def create_engine():
+def create_engine(*, threads=None):
     from rapidocr_onnxruntime import RapidOCR
 
+    if threads is not None:
+        # Continuous background monitors should not monopolize game CPU cores.
+        return RapidOCR(intra_op_num_threads=threads, inter_op_num_threads=threads)
     return RapidOCR()
 
 

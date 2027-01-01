@@ -64,6 +64,7 @@ class StatusTests(TestCase):
         page.keys = self.keys
         page.key_hint, page.bind_button = Mock(), Mock()
         page.stop_monitor = Mock()
+        page.stop_event = None
         keyboard = Mock()
         with patch.dict("sys.modules", pynput=SimpleNamespace(keyboard=keyboard)):
             page.attach_status((7, 101))
@@ -71,7 +72,10 @@ class StatusTests(TestCase):
             page.attach_status((8, 101))
             self.assertEqual(page.keys.target, (8, 101))
             keyboard.Listener.assert_called_once_with(win32_event_filter=self.keys.handle, suppress=False)
-            page.leave()
+            self.assertTrue(page.leave())
+            keyboard.Listener.return_value.stop.assert_not_called()
+            self.assertEqual(page.keys.target, (8, 101))
+            page.shutdown()
         keyboard.Listener.return_value.stop.assert_called_once()
         engine.assert_not_called()
         self.assertIsNone(page.keys.target)

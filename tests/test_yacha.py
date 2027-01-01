@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -29,6 +29,59 @@ class YachaTests(unittest.TestCase):
         engine.assert_called_once()
         self.assertFalse(detector.detect(scene(50, (30, 255, 80))))
 
+    def test_realtime_ocr_budget_rotates(self):
+        # Different masks avoid matching the cache across unrelated labels.
+        mask = np.zeros((60, 240), dtype=np.uint8)
+        boxes = [(i*60, 10, 60, 16) for i in range(4)]
+        for i, (x, y, w, h) in enumerate(boxes):
+            mask[y:y+h, x+i*14:x+i*14+10] = 255
+        rgb = np.repeat(mask[:, :, None], 3, axis=2)
+        engine = Mock(return_value=([], None))
+        detector = Detector(engine)
+        with patch("mhxy.yacha.find_shapes", return_value=[]), \
+                patch("mhxy.yacha.candidates", return_value=(mask, boxes)), \
+                patch("mhxy.yacha.monotonic", return_value=10):
+            self.assertFalse(detector.detect(rgb, limit=2))
+            self.assertEqual(engine.call_count, 4)
+            self.assertFalse(detector.detect(rgb, limit=2))
+            self.assertEqual(engine.call_count, 8)
+            self.assertFalse(detector.detect(rgb, limit=2))
+            self.assertEqual(engine.call_count, 8)
+            self.assertFalse(Detector(engine).detect(rgb, limit=None))
+            self.assertEqual(engine.call_count, 16)
+
+    def test_negative_cache_starts_after_ocr(self):
+        with patch("mhxy.yacha.monotonic", return_value=10) as clock:
+            def slow(*args, **kwargs):
+                clock.return_value += .8
+                return [], None
+            engine = Mock(side_effect=slow)
+            detector = Detector(engine)
+            self.assertFalse(detector.detect(scene(50), limit=2))
+            self.assertEqual(engine.call_count, 2)
+            clock.return_value = 12.5  # 0.9 seconds after OCR completed
+            self.assertFalse(detector.detect(scene(50), limit=2))
+            self.assertEqual(engine.call_count, 2)
+            clock.return_value = 13.2
+            self.assertFalse(detector.detect(scene(50), limit=2))
+            self.assertEqual(engine.call_count, 4)
+
+    def test_monitor_ocr_threads_are_opt_in(self):
+        from mhxy.ocr import create_engine
+        with patch("rapidocr_onnxruntime.RapidOCR") as rapid:
+            create_engine(threads=1)
+            rapid.assert_called_once_with(intra_op_num_threads=1, inter_op_num_threads=1)
+            rapid.reset_mock()
+            create_engine()
+            rapid.assert_called_once_with()
+
+    def test_scene_pause_leaves_cpu_time(self):
+        from mhxy.yacha_desktop import scene_pause
+        self.assertAlmostEqual(scene_pause("梦魇夜叉", .02), .13)
+        self.assertAlmostEqual(scene_pause("梦魇夜叉", .12), .06)
+        self.assertAlmostEqual(scene_pause("梦魇夜叉", .4), .2)
+        self.assertAlmostEqual(scene_pause("天地", .02), .02)
+
     def test_negative(self):
         self.assertFalse(matches("梦魇夜叉", .5))
         self.assertFalse(matches("摄魂追魄地狂星", .99))
@@ -42,15 +95,16 @@ class YachaTests(unittest.TestCase):
         self.assertFalse(alerts.update([1], 1.5))
         self.assertTrue(alerts.update([1], 3.2))
 
-    def test_leave(self):
+    def test_leave_keeps_live_monitor(self):
+        # Navigation is no longer equivalent to stopping the monitor.
         page = Yacha.__new__(Yacha)
         page.frame, page.timer, page.stop_event = Mock(), "timer", Mock()
         page.overlay, page.file, page.start, page.status, page.preview = [Mock() for _ in range(5)]
         stop, overlay = page.stop_event, page.overlay
-        page.leave()
-        page.frame.after_cancel.assert_called_once_with("timer")
-        stop.set.assert_called_once()
-        overlay.destroy.assert_called_once()
+        self.assertTrue(page.leave())
+        page.frame.after_cancel.assert_not_called()
+        stop.set.assert_not_called()
+        overlay.destroy.assert_not_called()
 
     @unittest.skipUnless(os.getenv("MARKET_OCR_TEST") == "1", "需启用真实 OCR")
     def test_ocr(self):

@@ -79,7 +79,7 @@ class Detector:
             ink = mask[y:y+h, x:x+w]
             signature = cv2.resize(ink, (64, 16), interpolation=cv2.INTER_AREA)
             hit = next((ok for _, ref, ok in self.cache
-                        if cv2.mean(cv2.absdiff(signature, ref))[0] < 7), None)
+                        if cv2.mean(cv2.absdiff(signature, ref))[0] < (7 if ok else 5)), None)
             if hit is None:
                 if limit and attempts >= limit:
                     continue
@@ -94,7 +94,10 @@ class Detector:
                     if h <= 13 and not hit:
                         hit = all(score >= .78 and re.fullmatch("梦.夜叉", text)
                                   for text, score in (first, second))
-                self.cache.append((now + (2 if hit else .45), signature, hit))
+                # TTL starts after the potentially slow OCR call. A stable
+                # negative label does not need OCR again every half second.
+                ttl = 2 if hit else 1.5
+                self.cache.append((monotonic() + ttl, signature, hit))
                 self.cache = self.cache[-48:]
             if hit:
                 hits.append(box)

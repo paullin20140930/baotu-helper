@@ -126,7 +126,7 @@ class SceneTests(unittest.TestCase):
         screen = mss.mss.return_value.__enter__.return_value
         screen.grab.return_value = np.zeros((20, 20, 4), np.uint8)
         with patch.dict("sys.modules", mss=mss), patch("mhxy.yacha_desktop.create_engine"), \
-                patch("mhxy.yacha_desktop.Detector"), patch("mhxy.yacha_desktop.region", return_value=(0, 0, 20, 20)):
+                patch("mhxy.yacha_desktop.Detector") as detector, patch("mhxy.yacha_desktop.region", return_value=(0, 0, 20, 20)):
             worker = Thread(target=observe, args=(stop, events, (1, 2), None, "梦魇夜叉"),
                             kwargs=dict(scene=scene), daemon=True)
             worker.start()
@@ -135,6 +135,7 @@ class SceneTests(unittest.TestCase):
                 screen.grab.assert_not_called()
                 scene.trigger()
                 self.assertEqual(events.get(timeout=2)[0], "frame")
+                self.assertEqual(detector.return_value.detect.call_args.kwargs["limit"], 2)
             finally:
                 stop.set()
                 scene.wake.set()
