@@ -23,3 +23,27 @@ class GroupTests(unittest.TestCase):
         other = shape_feature(icon('yellow', 2, True))
         self.assertLess(shape_distance(flag, other), SHAPE_THRESHOLD)
         self.assertGreater(shape_distance(flag, shape_feature(icon(sword=True))), SHAPE_THRESHOLD)
+
+
+class LearningTests(unittest.TestCase):
+    def test_manual_merge_and_rescan(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from mhxy.warehouse.store import Store
+        images = [icon(), icon(sword=True)] + [Image.new('RGB', (40, 40), (181,174,208))]*18
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/'items.db'
+            store = Store(path)
+            store.save('甲', 1, images)
+            ids = [r[0] for r in store.db.execute('SELECT id FROM kinds')]
+            self.assertEqual(len(ids), 2)
+            store.rename_many(ids, '杂物')
+            store.correct('甲', 1, 0, '导标旗')
+            store.rename(store.db.execute("SELECT id FROM kinds WHERE name='杂物'").fetchone()[0], '剑')
+            store.db.close()
+            store = Store(path)
+            images[0] = icon('yellow', 1, True)
+            store.save('乙', 1, images)
+            names = store.db.execute('SELECT name FROM slots JOIN kinds ON kind=id ORDER BY role,slot').fetchall()
+            self.assertEqual(names, [('导标旗',), ('剑',)]*2)
+            store.db.close()

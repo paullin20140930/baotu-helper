@@ -222,6 +222,7 @@ class Warehouse:
         if not name:return
         try:self.store.correct(role,page,slot,name)
         except ValueError as exc:messagebox.showerror('纠错失败',str(exc),parent=self.frame)
+        else:self.photos.clear()
         self.refresh()
     def start(self):
         if self.running:return
