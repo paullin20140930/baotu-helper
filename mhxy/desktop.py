@@ -70,6 +70,8 @@ class Assistant:
                                and 0 <= int(re.findall(r"[+-][0-9]+", v)[1]) < root.winfo_screenheight()-100)
         self.root.after(500, self.poll_monitor_status)
         self.floating = Floating(self)
+        self.ui_state.register("floating.position", self.floating.position,
+                               self.floating.set_position, self.floating.accepts)
         self.restore_session()
 
     def poll_monitor_status(self):

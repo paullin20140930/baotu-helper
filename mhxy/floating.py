@@ -5,6 +5,11 @@ import time
 import tkinter as tk
 
 
+def valid_position(value):
+    return (isinstance(value, list) and len(value) == 2
+            and all(type(v) is int and -32768 <= v <= 32767 for v in value))
+
+
 class Hold:
     def __init__(self):
         self.start = None
@@ -39,6 +44,8 @@ class Floating:
     def __init__(self, app):
         self.app = app
         self.hold = Hold()
+        self.position_value = None
+        self.dragging = False
         self.window = win = tk.Toplevel(app.root)
         win.withdraw()
         win.overrideredirect(True)
@@ -66,6 +73,38 @@ class Floating:
         self.last = None
         self.refresh()
 
+    def position(self):
+        value = getattr(self, "position_value", None)
+        return list(value) if value is not None else None
+
+    def screen_bounds(self):
+        if sys.platform == "win32":
+            user = ctypes.windll.user32
+            left, top = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
+            width, height = user.GetSystemMetrics(78), user.GetSystemMetrics(79)
+            if width > 0 and height > 0:
+                return left, top, left + width, top + height
+        return 0, 0, int(self.window.winfo_screenwidth()), int(self.window.winfo_screenheight())
+
+    def accepts(self, value):
+        if not valid_position(value):
+            return False
+        left, top, right, bottom = self.screen_bounds()
+        x, y = value
+        # Keep enough of the top-left corner visible to drag it again after
+        # a monitor is removed or the desktop resolution changes.
+        return left <= x <= right - 24 and top <= y <= bottom - 16
+
+    def set_position(self, value):
+        x, y = value
+        self.window.geometry(f"+{x}+{y}")
+        self.position_value = (x, y)
+
+    def remember_position(self):
+        state = getattr(getattr(self, "app", None), "ui_state", None)
+        if state is not None:
+            state.save()
+
     def row(self, action):
         win = self.window
         row = tk.Label(win, bg="#142a39", font=("Microsoft YaHei UI", 10, "bold"),
@@ -79,11 +118,13 @@ class Floating:
             dx, dy = event.x_root-x, event.y_root-y
             if self.dragging or max(abs(dx), abs(dy)) >= 5:
                 self.dragging = True
-                win.geometry(f"+{left+dx}+{top+dy}")
+                self.set_position((left+dx, top+dy))
 
         def release(event):
             move(event)
-            if not self.dragging and action:
+            if self.dragging:
+                self.remember_position()
+            elif action:
                 action()
 
         row.bind("<ButtonPress-1>", press)

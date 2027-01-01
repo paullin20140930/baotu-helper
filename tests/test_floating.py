@@ -1,8 +1,11 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+import tempfile
+from pathlib import Path
 
-from mhxy.floating import Floating, Hold
+from mhxy.floating import Floating, Hold, valid_position
+from mhxy.ui_state import UIState
 
 
 class FloatingTests(unittest.TestCase):
@@ -30,6 +33,7 @@ class FloatingTests(unittest.TestCase):
         floating.window = Mock()
         floating.window.winfo_x.return_value = 80
         floating.window.winfo_y.return_value = 10
+        floating.app = SimpleNamespace(ui_state=Mock())
         callbacks = {}
         toggle = Mock()
         with patch("mhxy.floating.tk.Label") as label:
@@ -40,11 +44,64 @@ class FloatingTests(unittest.TestCase):
         callbacks["<ButtonPress-1>"](start)
         callbacks["<B1-Motion>"](end)
         floating.window.geometry.assert_called_with("+50+35")
-        callbacks["<ButtonRelease-1>"](start)
+        callbacks["<ButtonRelease-1>"](end)
+        self.assertEqual(floating.position(), [50, 35])
+        floating.app.ui_state.save.assert_called_once()
         toggle.assert_not_called()
         callbacks["<ButtonPress-1>"](start)
         callbacks["<ButtonRelease-1>"](start)
         toggle.assert_called_once()
+        floating.app.ui_state.save.assert_called_once()
+
+    def test_position_roundtrip_through_ui_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            state = UIState(path)
+            floating = Floating.__new__(Floating)
+            floating.window = Mock()
+            floating.window.winfo_screenwidth.return_value = 1920
+            floating.window.winfo_screenheight.return_value = 1080
+            state.register("floating.position", floating.position,
+                           floating.set_position, floating.accepts)
+            self.assertIsNone(floating.position())
+            floating.set_position([320, 180])
+            floating.window.geometry.assert_called_with("+320+180")
+            state.save()
+
+            restored = Floating.__new__(Floating)
+            restored.window = Mock()
+            restored.window.winfo_screenwidth.return_value = 1920
+            restored.window.winfo_screenheight.return_value = 1080
+            again = UIState(path)
+            again.register("floating.position", restored.position,
+                           restored.set_position, restored.accepts)
+            self.assertEqual(restored.position(), [320, 180])
+            restored.window.geometry.assert_called_with("+320+180")
+
+    def test_position_validation(self):
+        self.assertTrue(valid_position([320, 180]))
+        for value in (None, "320,180", (320, 180), [True, 180], [320], [320, 180, 1], [40000, 0]):
+            self.assertFalse(valid_position(value))
+        floating = Floating.__new__(Floating)
+        floating.window = Mock()
+        floating.window.winfo_screenwidth.return_value = 1920
+        floating.window.winfo_screenheight.return_value = 1080
+        with patch("mhxy.floating.sys.platform", "darwin"):
+            self.assertTrue(floating.accepts([1896, 100]))
+            self.assertFalse(floating.accepts([1897, 100]))
+            self.assertFalse(floating.accepts([2000, 100]))
+
+    @patch("mhxy.floating.ctypes.windll", create=True)
+    def test_position_on_left_monitor(self, dll):
+        floating = Floating.__new__(Floating)
+        floating.window = Mock()
+        metrics = {76: -1920, 77: 0, 78: 3840, 79: 1080}
+        dll.user32.GetSystemMetrics.side_effect = metrics.__getitem__
+        with patch("mhxy.floating.sys.platform", "win32"):
+            self.assertTrue(floating.accepts([-1900, 200]))
+            self.assertFalse(floating.accepts([-1921, 200]))
+        floating.set_position([-1900, 200])
+        floating.window.geometry.assert_called_with("+-1900+200")
 
     @patch("mhxy.floating.ctypes.windll", create=True)
     def test_ahk_hold_only_toggles_active_market(self, dll):
