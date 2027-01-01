@@ -43,11 +43,20 @@ assert app.updates.enabled
 assert app.updates.current == Path("windows/VERSION").read_text().strip()
 assert app.updates.button.cget("text") == "检查更新"
 
-for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"):
+for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键", "仓库"):
     app.show(name)
     root.update()
 
     assert app.pages[name][0].winfo_ismapped()
+
+    if name == "仓库":
+        warehouse = app.pages[name][1]
+        warehouse.query.set("测试")
+        warehouse.show_results()
+        assert not warehouse.tree.get_children()
+        warehouse.clear_search()
+        assert warehouse.query.get() == ""
+        warehouse.store.db.close()
 
     if name == "装备":
         gear = app.pages[name][1]

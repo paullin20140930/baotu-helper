@@ -1,0 +1,108 @@
+from io import BytesIO
+import os
+from tempfile import TemporaryDirectory
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+
+from mhxy.warehouse.desktop import Warehouse
+from mhxy.warehouse.store import Store
+from mhxy.warehouse.suggestions import suggestions, ask_item
+
+
+def populate(store):
+    icon = BytesIO()
+    Image.new("RGB", (40, 40), "gold").save(icon, "PNG")
+    with store.db:
+        store.db.executemany("INSERT INTO kinds VALUES (?,?,?)",
+                             [(i, name, icon.getvalue()) for i, name in enumerate(
+                                 ("金香玉", "九转回魂丹", "未知物品"), 1)])
+        store.db.executemany("INSERT INTO pages VALUES (?,?,?)",
+                             [("角色甲", 1, "2026-01"), ("角色乙", 2, "2026-02")])
+        store.db.executemany("INSERT INTO slots VALUES (?,?,?,?)",
+                             [("角色甲", 1, 0, 1), ("角色乙", 2, 6, 1),
+                              ("角色乙", 2, 8, 2), ("角色甲", 1, 3, 3)])
+
+
+class WarehouseTests(unittest.TestCase):
+    def test_rank(self):
+        values = ["大金", "金香玉", "金香玉", "黄金", "ABC"]
+        self.assertEqual(suggestions(values, " 金 ", 2), ["金香玉", "大金"])
+        self.assertEqual(suggestions(values, "bc"), ["ABC"])
+
+    def test_inventory(self):
+        store = Store(":memory:")
+        self.addCleanup(store.db.close)
+        populate(store)
+        self.assertEqual(store.roles(), ["角色乙", "角色甲"])
+        self.assertEqual(store.names(), ["金香玉", "九转回魂丹"])
+        self.assertEqual([r[3:] for r in store.inventory("乙 金")], [("角色乙", 2, 6)])
+        self.assertEqual([r[1] for r in store.inventory("甲", True)], ["未知物品"])
+        self.assertEqual(list(store.inventory("%")), [])
+
+
+@unittest.skipUnless(os.environ.get("WAREHOUSE_UI_TEST") == "1", "需要 Tk 图形环境")
+class WarehouseUI(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = self.root = tk.Tk()
+        root.geometry("820x510")
+        root.attributes("-alpha", 0)
+        self.addCleanup(root.destroy)
+        frame = tk.Frame(root)
+        frame.pack(fill="both", expand=True)
+        with patch.dict(os.environ, APPDATA=tmp.name):
+            self.page = Warehouse(frame)
+        self.addCleanup(self.page.store.db.close)
+        populate(self.page.store)
+        self.page.refresh()
+        root.update_idletasks()
+        root.after(80, root.quit)
+        root.mainloop()
+
+    def test_role_and_search(self):
+        p = self.page
+        p.entry.move(1)
+        self.root.update_idletasks()
+        self.assertTrue(p.entry.menu.winfo_ismapped())
+        p.entry.accept(None)
+        self.assertEqual(p.role.get(), "角色乙")
+        p.query.set("乙 金")
+        p.show_results()
+        self.assertEqual(len(p.locations), 1)
+        p.tree.selection_set("kind:1")
+        with patch.object(p.frame, "clipboard_clear"), patch.object(p.frame, "clipboard_append") as copy:
+            p.copy_locations(None)
+            copy.assert_called_once_with("金香玉 · 角色乙 · 仓库2 · 2行2列")
+        p.clear_search()
+        self.assertEqual(len(p.locations), 4)
+        p.leave()
+
+    def test_dialog_can_cancel(self):
+        def cancel():
+            for win in self.page.frame.winfo_children():
+                if isinstance(win, tk.Toplevel):
+                    from tkinter import ttk
+                    for control in win.winfo_children()[0].winfo_children():
+                        if isinstance(control, ttk.Button) and control.cget("text") == "确认":
+                            control.invoke()
+                    win.destroy()
+        self.root.after(80, cancel)
+        self.assertIsNone(ask_item(self.page.frame, "纠错", "输入物品名称", self.page.store.names))
+
+    def test_merge_cancel_and_correct(self):
+        p = self.page
+        p.tree.selection_set("kind:2")
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="金香玉"), \
+                patch("mhxy.warehouse.desktop.messagebox.askyesno", return_value=False) as confirm:
+            p.rename()
+            confirm.assert_called_once()
+        self.assertEqual(p.item_name(2), "九转回魂丹")
+        p.tree.selection_set(next(i for i, loc in p.locations.items() if loc[-1] == 3))
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="金香玉"), \
+                patch.object(p.store, "correct") as correct:
+            p.correct()
+            correct.assert_called_once_with("角色甲", 1, 3, "金香玉")

@@ -118,3 +118,23 @@ class Store:
                 self.db.execute('INSERT INTO slot_images VALUES (?,?,?,?)',(role,page,slot,buf.getvalue()))
                 self.db.execute('INSERT INTO slots VALUES (?,?,?,?)',(role,page,slot,kind))
             self.db.execute("INSERT OR REPLACE INTO pages VALUES (?,?,datetime('now','localtime'))",(role,page))
+
+    def roles(self):
+        return [row[0] for row in self.db.execute(
+            "SELECT role FROM pages GROUP BY role ORDER BY MAX(updated) DESC, role")]
+
+    def names(self):
+        return [row[0] for row in self.db.execute(
+            "SELECT k.name FROM kinds k LEFT JOIN slots s ON s.kind=k.id "
+            "WHERE k.name <> '未知物品' GROUP BY k.name ORDER BY COUNT(s.slot) DESC, k.name")]
+
+    def inventory(self, text, unknown=False):
+        sql = ("SELECT k.id,k.name,k.icon,s.role,s.page,s.slot FROM slots s "
+               "JOIN kinds k ON k.id=s.kind WHERE 1")
+        args = []
+        if unknown:
+            sql += " AND k.name='未知物品'"
+        for term in text.split():
+            sql += " AND (instr(lower(k.name),lower(?)) OR instr(lower(s.role),lower(?)))"
+            args.extend((term, term))
+        return self.db.execute(sql + " ORDER BY k.name,k.id,s.role,s.page,s.slot", args)
