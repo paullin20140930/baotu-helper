@@ -9,6 +9,45 @@ from mhxy.tiandi import Tiandi
 
 
 class TiandiTests(unittest.TestCase):
+    def test_flying_overlap_without_ocr(self):
+        rgb = load_rgb(TIANDI / "flying_overlap.png")
+        detector = Tiandi()
+        detector.engine = Mock(side_effect=AssertionError("glyphs must confirm before OCR"))
+        for frame, box in [(rgb, (78, 18, 39, 14)),
+                           (np.pad(rgb, ((11, 9), (50, 60), (0, 0))), (128, 29, 39, 14))]:
+            self.assertEqual(detector.detect(frame), [box])
+            self.assertEqual(detector.names, ["地煞星"])
+        detector.engine.assert_not_called()
+        self.assertFalse(Tiandi(earth=False).detect(rgb))
+
+    def test_flying_partial_title_needs_star_and_both_glyphs(self):
+        rgb = load_rgb(TIANDI / "flying_overlap.png")
+        detector = Tiandi(sky=False)
+        detector.engine = Mock(return_value=([], None))
+        # No 星, no prefix, or only one of the two visible title glyphs.
+        for x0, x1 in [(104, 117), (26, 52), (39, 52)]:
+            frame = rgb.copy()
+            frame[:, x0:x1] = 0
+            self.assertFalse(detector.detect(frame))
+
+    def test_flying_suffix_template(self):
+        # Both suffix and exact middle glyph can be verified without OCR.
+        rgb = load_rgb(TIANDI / "dizhou_bottom.jpg")[798:819, 557:605]
+        detector = Tiandi(sky=False)
+        detector.engine = Mock(side_effect=AssertionError("di13 must avoid OCR"))
+        self.assertEqual(detector.detect(rgb), [(6, 4, 39, 14)])
+        self.assertEqual(detector.names, ["地周星"])
+
+    def test_star_anchored_prefix_ocr(self):
+        from mhxy.yacha import shadow_edges
+        rgb = load_rgb(TIANDI / "flying_overlap.png")
+        for text, confidence, expected in [("小有所成", .95, "地煞星"),
+                                           ("小有所成", .74, None),
+                                           ("普通名字", .99, None)]:
+            detector = Tiandi(sky=False)
+            detector.engine = Mock(side_effect=[([], None), ([(text, confidence)], None)])
+            self.assertEqual(detector.identify(rgb, shadow_edges(rgb), 78, 18, 13), expected)
+
     def test_filters_and_tracking(self):
         earth = load_rgb(TIANDI / "dikuang.jpg")
         sky = load_rgb(TIANDI / "tianying.jpg")

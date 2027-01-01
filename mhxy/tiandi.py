@@ -23,9 +23,53 @@ class Tiandi:
         with np.load(Path(__file__).with_name("disha.npz")) as data:
             self.glyphs = {key: data[key] for key in ("di", "kuang", "xing")}
             self.prefixes = [data[k] for k in ("shehun", "lvshui", "yufeng")]
+            self.small_di = data["di13"]
+            self.small_zhou = data["zhou13"]
+            self.small_prefixes = [data[k] for k in ("yufeng", "shehun13", "lvshui13")]
+            self.fuhu = data["fuhu13"]
         self.prefix_cache = {}
         self.engine = None
         self.names = []
+
+    def small_shape_name(self, edges, x, y):
+        """Confirm a flying nameplate without depending on color or OCR."""
+        size, height = 13, 14
+        if y+height > edges.shape[0] or x+3*size > edges.shape[1]:
+            return None
+        suffix = edges[y:y+height, x:x+3*size]
+        if score(suffix[:, :size], self.small_di) >= .68:
+            return ("地周星" if score(suffix[:, size:2*size], self.small_zhou) >= .68
+                    else "地煞星")
+        # When the suffix is obscured, independently verify title glyphs
+        # exactly four character cells to its left. A lone 星 is not enough.
+        star = score(suffix[:, 2*size:], self.tian.glyphs["xing"])
+        start = x-4*size
+        if start < 0 or star < .70:
+            return None
+        for glyph in self.small_prefixes:
+            if score(edges[y:y+len(glyph), start:x], glyph) >= .72:
+                return "地煞星"
+        # Only 伏虎 is unobscured in the real overlap reference. Require
+        # both glyphs and the distant 星, rather than trusting either alone.
+        if star >= .75:
+            patch = edges[y:y+height, start:start+2*size]
+            if (score(patch, self.fuhu) >= .78 and
+                    all(score(patch[:, i:i+size], self.fuhu[:, i:i+size]) >= .70
+                        for i in (0, size))):
+                return "地煞星"
+        return None
+
+    def is_prefix(self, crop, key):
+        if key not in self.prefix_cache:
+            if self.engine is None:
+                self.engine = create_engine()
+            rows, _ = self.engine(Image.fromarray(crop).resize((256, 80)),
+                                  use_det=False, use_cls=False)
+            if len(self.prefix_cache) >= 64:
+                self.prefix_cache.clear()
+            self.prefix_cache[key] = bool(rows and rows[0][1] >= .75 and
+                                          "".join(rows[0][0].split()) in PREFIXES)
+        return self.prefix_cache[key]
 
     def identify(self, rgb, edges, x, y, size):
         # Only inspect 地×星. The four preceding characters can be off-screen.
@@ -49,6 +93,15 @@ class Tiandi:
             name = re.sub(r"\s+", "", text)
             if confidence >= .78 and re.fullmatch(r"地[一-鿿]星", name):
                 return name
+        if size == 13 and not clipped and x >= 52 and x+39 <= edges.shape[1]:
+            # A strong 星 also locates the exact prefix crop, even against
+            # yellow terrain where segmentation fails. Preserve the strict
+            # whitelist (including 小有所成, pending a real glyph sample).
+            if score(edges[y:y+14, x+26:x+39], self.tian.glyphs["xing"]) >= .75:
+                crop = rgb[max(0, y-2):y+16, x-52:x]
+                key = ("anchored", edges[y:y+14, x-52:x].tobytes())
+                if self.is_prefix(crop, key):
+                    return "地煞星"
         return None
 
     def candidates(self, edges, glyph):
@@ -99,17 +152,8 @@ class Tiandi:
             if duplicate(x, y, w, h):
                 continue
             key = mask[y:y+h, x:x+w].tobytes()
-            if key not in self.prefix_cache:
-                if self.engine is None:
-                    self.engine = create_engine()
-                crop = rgb[max(0, y-2):y+h+2, max(0, x-2):x+w+2]
-                rows, _ = self.engine(Image.fromarray(crop).resize((256, 80)),
-                                      use_det=False, use_cls=False)
-                if len(self.prefix_cache) >= 64:
-                    self.prefix_cache.clear()
-                self.prefix_cache[key] = bool(rows and rows[0][1] >= .75 and
-                                              "".join(rows[0][0].split()) in PREFIXES)
-            if self.prefix_cache[key]:
+            crop = rgb[max(0, y-2):y+h+2, max(0, x-2):x+w+2]
+            if self.is_prefix(crop, key):
                 yield x, y, w, h
 
     def detect(self, rgb, limit=None):
@@ -122,14 +166,23 @@ class Tiandi:
         if not self.earth:
             return hits
         edges = shadow_edges(rgb)
-        for size, glyph in ((16, self.glyphs["xing"]), (13, self.tian.glyphs["xing"])):
+        for size, glyph in ((13, self.tian.glyphs["xing"]), (16, self.glyphs["xing"])):
             if edges.shape[0] < glyph.shape[0] or edges.shape[1] < (40 if size == 16 else 3*size):
                 continue
-            for y, end in self.candidates(edges, glyph):
-                x, y = int(end)-2*size, int(y)
-                if x < 0:
-                    continue
-                if any(abs(a+w-int(end)-size)<size and abs(y-b)<size for a,b,w,_ in hits):
+            positions = [(int(end)-2*size, int(y)) for y, end in self.candidates(edges, glyph)
+                         if end >= 2*size]
+            if size == 13:
+                # Confirm all template hits before OCR. Adjacent peaks can
+                # differ by one pixel; a strong confirmation must win.
+                for x, y in positions:
+                    if any(abs(a+w-x-3*size)<size and abs(y-b)<size for a,b,w,_ in hits):
+                        continue
+                    name = self.small_shape_name(edges, x, y)
+                    if name:
+                        hits.append((x, y, 3*size, glyph.shape[0]))
+                        self.names.append(name)
+            for x, y in positions:
+                if any(abs(a+w-x-3*size)<size and abs(y-b)<size for a,b,w,_ in hits):
                     continue
                 name = self.identify(rgb, edges, x, y, size)
                 # JPEG shadows can shift the strongest partial match one pixel right.
