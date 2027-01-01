@@ -295,7 +295,7 @@ class Warehouse:
             self.engine = create_engine(threads=1)
         result = self.engine(np.asarray(label.resize((label.width*3, label.height*3)))[:, :, ::-1].copy())[0]
         text = ''.join(extract_texts(result)).replace(' ', '')
-        match = re.fullmatch(r'仓库(\d{1,2})', text)
+        match = re.fullmatch(r'(?:仓库)?([0-9]{1,2})', text.strip())
         if match and 1 <= int(match[1]) <= 20:
             return int(match[1])
         if getattr(self, "auto", None) is not None and self.running:
