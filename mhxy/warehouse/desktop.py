@@ -41,7 +41,9 @@ class Warehouse:
         self.columns_key = None
         self.view_button = ttk.Button(header, text="角色总览", command=self.toggle_overview)
         self.view_button.pack(side="left", padx=4)
-        tk.Label(header,textvariable=self.status,bg='#194e4c',fg='white',wraplength=480).pack(side='right',padx=12)
+        self.record_button = ttk.Button(header, text="展开录入", command=self.toggle_record)
+        self.record_button.pack(side="left", padx=4)
+        tk.Label(header,textvariable=self.status,bg='#194e4c',fg='white',wraplength=350).pack(side='right',padx=12)
         bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
         style.configure("Warehouse.TEntry", padding=(10, 7))
         ttk.Label(bar, text="物品 / 分类 / 角色").pack(side="left")
@@ -57,7 +59,9 @@ class Warehouse:
         ttk.Button(bar, text="刷新", command=lambda: self.refresh(force=True)).pack(side="left")
         ttk.Button(bar, text="批量命名 / 合并", command=self.rename).pack(side="left", padx=4)
         ttk.Button(bar, text="单格纠错", command=self.correct).pack(side="left")
-        bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
+        self.record_panel = ttk.Frame(frame)
+        self.record_open = False
+        bar=ttk.Frame(self.record_panel); bar.pack(fill='x',padx=12,pady=6)
         ttk.Label(bar, text="角色名").pack(side="left")
         self.entry = SuggestEntry(bar, self.role, self.store.roles, width=17)
         self.entry.pack(side="left", padx=6)
@@ -68,8 +72,8 @@ class Warehouse:
         self.stop_button = ttk.Button(bar, text="结束录入", command=self.stop, state="disabled")
         self.stop_button.pack(side="left", padx=3)
         ttk.Label(bar, text="↓ 选历史角色，回车填入").pack(side="left", padx=8)
-        self.progress=tk.StringVar(value='本轮尚未录入'); ttk.Label(frame,textvariable=self.progress).pack(anchor='w',padx=12)
-        self.seen=set(); progress=ttk.Frame(frame); progress.pack(fill='x',padx=12,pady=6)
+        self.progress=tk.StringVar(value='本轮尚未录入'); ttk.Label(self.record_panel,textvariable=self.progress).pack(anchor='w',padx=12)
+        self.seen=set(); progress=ttk.Frame(self.record_panel); progress.pack(fill='x',padx=12,pady=6)
         self.tiles=[]
         for i in range(20):
             tile=tk.Label(progress,text=str(i+1),bg='#e5eceb',fg='#194e4c',width=3,pady=5)
@@ -78,7 +82,7 @@ class Warehouse:
         footer.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
         ttk.Label(footer, textvariable=self.summary).pack(side="left")
         ttk.Label(footer, text="Ctrl+F 查询   F2 命名   Ctrl+C 复制位置").pack(side="right")
-        panel=ttk.Frame(frame); panel.pack(fill='both',expand=True,padx=12,pady=(0,12))
+        self.results = panel=ttk.Frame(frame); panel.pack(fill='both',expand=True,padx=12,pady=(0,12))
         self.tree=ttk.Treeview(panel,columns=('role','page','slot','count'),show='tree headings',selectmode='extended',style='Warehouse.Treeview')
         self.horizontal = ttk.Scrollbar(panel, orient="horizontal", command=self.tree.xview)
         self.tree.configure(xscrollcommand=self.horizontal.set)
@@ -95,6 +99,19 @@ class Warehouse:
         self.search.bind("<Escape>", self.escape_search)
         self.bind_search(frame)
         self.refresh()
+
+    def toggle_record(self):
+        if self.running:
+            return
+        self.record_open = not self.record_open
+        if self.record_open:
+            self.record_panel.pack(fill="x", before=self.results)
+            self.entry.focus_set()
+        else:
+            self.entry.hide()
+            self.record_panel.pack_forget()
+            self.focus_search()
+        self.record_button.configure(text="收起录入" if self.record_open else "展开录入")
 
     def enter(self):
         self.focus_search()
@@ -357,6 +374,7 @@ class Warehouse:
             self.entry.focus_set()
             return
         self.entry.hide()
+        self.record_button.configure(state="disabled")
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.auto_button.configure(state="disabled")
@@ -405,6 +423,7 @@ class Warehouse:
         if self.running and self.seen:
             self.refresh()
         self.auto_button.configure(state="normal")
+        self.record_button.configure(state="normal")
         self.start_button.configure(state="normal")
         self.stop_button.configure(state="disabled")
         self.running=False

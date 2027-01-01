@@ -65,17 +65,26 @@ class WarehouseUI(unittest.TestCase):
 
     def test_cancel_before_auto_capture(self):
         p = self.page
+        self.assertFalse(p.record_panel.winfo_ismapped())
+        p.record_button.invoke()
+        self.root.update_idletasks()
+        self.assertTrue(p.record_panel.winfo_ismapped())
         p.role.set("角色甲")
         p.auto_button.invoke()
         self.assertTrue(p.running)
+        self.assertTrue(p.record_button.instate(["disabled"]))
         self.assertIsNotNone(p.job)
         p.stop_button.invoke()
         self.assertFalse(p.running)
         self.assertIsNone(p.job)
         self.assertFalse(p.auto_button.instate(["disabled"]))
+        p.record_button.invoke()
+        self.assertFalse(p.record_open)
 
     def test_role_and_search(self):
         p = self.page
+        p.record_button.invoke()
+        self.root.update_idletasks()
         p.entry.move(1)
         self.root.update_idletasks()
         self.assertTrue(p.entry.menu.winfo_ismapped())
