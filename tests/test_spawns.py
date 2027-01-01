@@ -121,3 +121,19 @@ class SharedOptionsTests(unittest.TestCase):
             toggle(home[1])
             self.assertEqual(thread.call_args.kwargs["args"][2], {ui.DISHA})
             self.assertEqual(alerts.scene_filters(), (True, True, False))
+
+
+class DishaBudgetTests(unittest.TestCase):
+    def test_fast_scroll_skips_unrelated_text(self):
+        from mhxy.spawns import DISHA
+        from tests.fixture_paths import NOTICES, load_rgb
+        when = datetime(2026, 1, 1, 13, 30)
+        engine = Mock(return_value=([("地煞星带着天界宝物降临在了花果山", .99)], None))
+        reader = Reader(engine)
+        other = load_rgb(NOTICES / "demon_king.jpg")[:, :680]
+        for i in range(10):
+            reader.update(np.roll(other, -i*4, axis=0), {DISHA}, when, i)
+        engine.assert_not_called()
+        chat = load_rgb(NOTICES / "disha_huaguoshan.jpg")[:, :570]
+        self.assertEqual(reader.update(chat, {DISHA}, when, 11), [(DISHA, ("花果山",))])
+        self.assertLessEqual(engine.call_count, 3)

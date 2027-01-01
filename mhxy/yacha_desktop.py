@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
-from .notice import CHAT_INTERVAL, ChatWorker, Notices, chat_area, chat_frames
+from .notice import CHAT_INTERVAL, ChatWorker, Notices, chat_area, chat_frames, phrase_filter
 from .markers import Markers, bounds
 from .ocr import create_engine
 from .tiandi import Tiandi
@@ -92,7 +92,7 @@ def watch_chat(stop, events, target, scene):
             scene.trigger()
             events.put(("notice", maps))
 
-    worker = ChatWorker(stop, process)
+    worker = ChatWorker(stop, process, .15, phrase_filter())
     try:
         import mss
         with mss.mss() as screen:

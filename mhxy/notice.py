@@ -1,7 +1,7 @@
 """Recognize new 梦魇夜叉 system messages in a scrolling chat panel."""
 from pathlib import Path
-from queue import Empty, Full, Queue
-from threading import Event, Thread
+from collections import deque
+from threading import Condition, Event, Thread
 import os
 import re
 
@@ -164,45 +164,57 @@ CHAT_INTERVAL = .05
 
 
 class ChatWorker:
-    """Keep capturing during OCR. Keep the baseline and a bounded rolling backlog."""
-    def __init__(self, stop, process):
+    """Buffer short-lived notices without running OCR at the capture rate."""
+    def __init__(self, stop, process, interval, candidate):
         self.stop = stop
         self.closed = Event()
         self.process = process
-        self.pending = Queue(maxsize=8)
+        self.interval = interval
+        self.candidate = candidate
+        self.pending = deque(maxlen=7)
+        self.ready = Condition()
+        self.latest = None
         self.previous = None
         self.error = None
+        self.matches = 0
 
     def submit(self, rgb, *context):
         if self.previous is not None and self.previous.shape == rgb.shape:
             if self.previous is rgb or not cv2.norm(self.previous, rgb, cv2.NORM_INF):
                 return
-        item = (rgb, *context)
-        if self.previous is None:
-            # First visible messages are always the baseline, even if the OCR
-            # model takes longer to initialize than the queue takes to fill.
-            self.previous = rgb
-            Thread(target=self._run, args=(item,), daemon=True).start()
-            return
+        first = self.previous is None
         self.previous = rgb
-        try:
-            self.pending.put_nowait(item)
-        except Full:
-            try:
-                self.pending.get_nowait()
-            except Empty:
-                pass
-            self.pending.put_nowait(item)
+        count = self.candidate(rgb)
+        item = (rgb, *context)
+        if first:
+            # Never evict the baseline while the model is loading.
+            Thread(target=self._run, args=(item,), daemon=True).start()
+        else:
+            with self.ready:
+                if count > self.matches:
+                    self.pending.append(item)
+                    self.latest = None
+                else:
+                    # Coalesce ordinary scrolling instead of queuing stale OCR.
+                    self.latest = item
+                self.ready.notify()
+        self.matches = count
 
     def _run(self, item):
         try:
             while not self.stop.is_set() and not self.closed.is_set():
-                if item is not None:
-                    self.process(*item)
-                try:
-                    item = self.pending.get(timeout=.2)
-                except Empty:
-                    item = None
+                self.process(*item)
+                if self.closed.wait(self.interval):
+                    return
+                with self.ready:
+                    while not self.pending and self.latest is None:
+                        if self.closed.is_set() or self.stop.is_set():
+                            return
+                        self.ready.wait(.25)
+                    if self.pending:
+                        item = self.pending.popleft()
+                    else:
+                        item, self.latest = self.latest, None
         except Exception as exc:
             self.error = exc
 
@@ -212,3 +224,27 @@ class ChatWorker:
 
     def close(self):
         self.closed.set()
+        with self.ready:
+            self.ready.notify()
+
+
+def phrase_filter(disha=False):
+    """Cheap priority hint only. Full readers still validate each message."""
+    with np.load(Path(__file__).with_name("notice.npz")) as data:
+        phrase = data["disha_phrase" if disha else "phrase"]
+    h, w = phrase.shape
+
+    def matches(rgb):
+        # Both phrases start near the system badge in the leftmost chat column.
+        strip = rgb[:, :w+125]
+        if strip.shape[0] < h or strip.shape[1] < w:
+            return False
+        if disha:
+            strip = (strip[:, :, 2] > 165).astype(np.uint8)
+        else:
+            strip = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)
+        scores = cv2.matchTemplate(strip, phrase, cv2.TM_CCOEFF_NORMED)
+        hits = scores.max(axis=1) >= (.75 if disha else .66)
+        return int(hits[0]) + np.count_nonzero(hits[1:] & ~hits[:-1])
+
+    return matches

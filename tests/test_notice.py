@@ -207,7 +207,7 @@ class ChatWorkerTests(unittest.TestCase):
             if stamp == 3:
                 done.set()
 
-        worker = ChatWorker(Event(), process)
+        worker = ChatWorker(Event(), process, .01, lambda image: int(image[0, 0, 0]))
         first = np.zeros((20, 80, 3), np.uint8)
         try:
             worker.submit(first, 0)
@@ -218,6 +218,45 @@ class ChatWorkerTests(unittest.TestCase):
             release.set()
             self.assertTrue(done.wait(2))
             self.assertEqual(samples, [0, 2, 3])
+        finally:
+            release.set()
+            worker.close()
+
+    def test_priority_phrases_on_real_chat(self):
+        from mhxy.notice import phrase_filter
+        from tests.fixture_paths import load_rgb
+        disha = phrase_filter(disha=True)
+        yacha = phrase_filter()
+        for name in ("disha_fangcun", "disha_huaguoshan"):
+            image = load_rgb(NOTICES / (name + ".jpg"))
+            self.assertEqual(disha(image), 1)
+            self.assertEqual(yacha(image), 0)
+        self.assertEqual(yacha(self.chat_sample()), 2)
+        self.assertEqual(disha(self.chat_sample()), 0)
+
+    @staticmethod
+    def chat_sample():
+        from tests.fixture_paths import load_rgb
+        return load_rgb(SAMPLE)[:, :324]
+
+    def test_ordinary_chat_coalesces_while_ocr_busy(self):
+        from mhxy.notice import ChatWorker
+        release, finished = Event(), Event()
+        seen = []
+
+        def process(rgb, number):
+            seen.append(number)
+            release.wait(2)
+            if number == 19:
+                finished.set()
+
+        worker = ChatWorker(Event(), process, .01, lambda rgb: 0)
+        try:
+            for index in range(20):
+                worker.submit(np.full((10, 10, 3), index, np.uint8), index)
+            release.set()
+            self.assertTrue(finished.wait(2))
+            self.assertEqual(seen, [0, 19])
         finally:
             release.set()
             worker.close()

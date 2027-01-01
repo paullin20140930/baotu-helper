@@ -14,7 +14,7 @@ from .spawns import DISHA, KING, STAR, Reader, enabled_at
 def watch(stop, out, kinds):
     import mss
     from .game import TITLE, caption
-    from .notice import CHAT_INTERVAL, ChatWorker, chat_area, chat_frames
+    from .notice import CHAT_INTERVAL, ChatWorker, chat_area, chat_frames, phrase_filter
     from .ocr import create_engine
     from .yacha_desktop import foreground, region
 
@@ -35,7 +35,7 @@ def watch(stop, out, kinds):
             if not stop.is_set():
                 out.put((when.strftime("%H:%M:%S"), event))
 
-    worker = ChatWorker(stop, process)
+    worker = ChatWorker(stop, process, .25, phrase_filter(disha=True) if DISHA in kinds else lambda rgb: False)
     try:
         with mss.mss() as screen:
             delay = 0
@@ -60,7 +60,7 @@ def watch(stop, out, kinds):
                     continue
                 status("监控中")
                 worker.submit(rgb, when, monotonic())
-                delay = max(.005, CHAT_INTERVAL - (monotonic() - started))
+                delay = max(.005, (CHAT_INTERVAL if DISHA in kinds else .25) - (monotonic() - started))
     except Exception as error:
         out.put(("监控停止 · " + str(error), None))
     finally:

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from .baotu.locations import GOLDEN_LOCATIONS
-from .notice import SPELLINGS
+from .notice import SPELLINGS, phrase_filter
 
 STAR, KING, DISHA = "星宿", "妖王", "地煞"
 MAPS = set(GOLDEN_LOCATIONS) | set("""
@@ -76,6 +76,7 @@ class Reader:
         self.seen = {}
         self.initial = True
         self.baseline = set()
+        self.disha_phrase = phrase_filter(disha=True)
 
     def read(self, block):
         # Extract bright character rows independently of the moving chat background.
@@ -111,6 +112,10 @@ class Reader:
             signature = hash(np.packbits(block[:15, 38:] > 168).tobytes())
             visible.add(signature)
             if not preview and (self.initial or signature in self.baseline or not allowed):
+                continue
+            # When only Disha is active, avoid OCR on unrelated system lines.
+            # Multi-kind monitoring still needs the other messages.
+            if not preview and allowed == {DISHA} and not self.disha_phrase(block[:24]):
                 continue
             event = self.read(block)
             if not event or event[0] not in allowed:
