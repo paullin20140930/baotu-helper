@@ -10,23 +10,7 @@ import numpy as np
 
 from ..capture import capture_region
 from ..game import caption, identity, window_pid
-from .recognition import cells, distance, empty, locate
-
-
-def selected_tab(image, origin):
-    """Identify the single depressed tab by its rim and dark inset, not its text."""
-    rgb = np.asarray(image)
-    x, y = origin
-    hits = []
-    for i in range(20):
-        left, top = (x + 21*i, y + 211) if i < 7 else (x + 8 + 21*(i-7), y + 252)
-        patch = rgb[top:top+4, left+4:left+15, 2]
-        if patch.shape != (4, 11):
-            continue
-        rim, inset = np.median(patch[0]), np.median(patch[1:])
-        if 115 <= rim <= 185 and inset < 95 and rim - inset > 55:
-            hits.append(i+1)
-    return hits[0] if len(hits) == 1 else None
+from .recognition import cells, distance, empty, locate, selected_tab
 
 
 class AutoScan:
@@ -111,7 +95,7 @@ class AutoScan:
         self.previous = None
         self.deadline = monotonic() + 4
 
-    def tick(self, read, save):
+    def tick(self, save):
         image = self.capture()
         expired = monotonic() >= self.deadline
         if image is None:
@@ -125,33 +109,24 @@ class AutoScan:
             if expired:
                 return "画面未稳定，请核对进度"
             return
-        tab = self.tab
-        if self.last is None:
-            page = read(image.crop((14, 1, 121, 25)))
-            self.log("首仓识别：%s，选中页签：%s" % (page, tab))
-            if page is None or (tab is not None and tab != page):
-                if expired:
-                    return "无法识别首仓页码或与页签不符，请核对仓库"
-                return
-        elif tab is None:
+        page = self.tab
+        if page is None:
             if expired:
-                return "无法确认翻页，请完整显示仓库下方的页签"
+                return "无法识别选中页签，请完整显示仓库下方的页签"
             return
-        elif tab == self.last:
+        if page == self.last:
             if expired:
                 if self.retries >= 2 or self.rolls >= 20:
                     return "已录入%d页；页码停在%d，请核对是否末页" % (len(self.visited), self.last)
                 self.retries += 1
                 self.roll()
             return
-        else:
-            page = self.last + 1
-            if tab != page:
-                return "页签不连续，请核对进度"
+        if self.last is not None and page != self.last + 1:
+            return "页签不连续，请核对进度"
         items = cells(image, (0, 30))
         self.guard()
         # Verify the page again before replacing existing inventory.
-        if not stable(sig, np.asarray(self.capture(), dtype=np.int16)) or self.tab != tab:
+        if not stable(sig, np.asarray(self.capture(), dtype=np.int16)) or self.tab != page:
             return "仓库画面已改变，请核对进度"
         self.guard()
         is_empty = len(items) == 20 and all(empty(item) for item in items)
@@ -174,7 +149,7 @@ class AutoScan:
             return "已录入%d页，第%d页为空，录入结束" % (len(self.visited), page)
         if page == 20 or len(self.visited) == 20 or self.rolls >= 20:
             return "已录入%d页，停止滚动" % len(self.visited)
-        if not stable(sig, np.asarray(self.capture(), dtype=np.int16)) or self.tab != tab:
+        if not stable(sig, np.asarray(self.capture(), dtype=np.int16)) or self.tab != page:
             return "仓库画面已改变，请核对进度"
         self.roll()
 

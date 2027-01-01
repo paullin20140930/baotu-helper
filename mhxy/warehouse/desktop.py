@@ -4,7 +4,6 @@ from ctypes import wintypes
 import io
 import os
 from pathlib import Path
-import re
 import numpy as np
 from .automatic import AutoScan
 import tkinter as tk
@@ -16,16 +15,15 @@ from .suggestions import SuggestEntry, ask_item
 from PIL import Image, ImageTk
 from ..capture import capture_region
 from ..game import identity, caption
-from ..ocr import create_engine, extract_texts
-from .recognition import locate, cells, distance
+from .recognition import locate, cells, distance, selected_tab
 from .store import Store
 
 class Warehouse:
     def __init__(self, frame):
         self.frame=frame
         self.store=Store(Path(os.environ.get('APPDATA') or Path.home())/'MHXY'/'warehouse.sqlite3')
-        self.running=False; self.job=None; self.engine=None
-        self.role=tk.StringVar(); self.status=tk.StringVar(value='一键录入仅首仓需用数字或「仓库1」格式，请完整显示下方页签。')
+        self.running=False; self.job=None
+        self.role=tk.StringVar(); self.status=tk.StringVar(value='仓库名可自定义。请完整显示下方页签，一键录入从当前仓开始。')
         self.query = tk.StringVar()
         self.unknown = tk.BooleanVar()
         self.summary = tk.StringVar()
@@ -381,7 +379,7 @@ class Warehouse:
             self.seen.add(page)
         try:
             reason = ("助手对话框已打开" if self.frame.grab_current() else
-                      self.auto.tick(self.read_page, save))
+                      self.auto.tick(save))
         except Exception as exc:
             reason = "已中止：" + str(exc)
         for i, tile in enumerate(self.tiles, 1):
@@ -395,18 +393,6 @@ class Warehouse:
         else:
             self.status.set("正在自动录入，移动鼠标或切换窗口可中止。")
             self.job = self.frame.after(300, self.auto_tick)
-
-    def read_page(self, label):
-        if self.engine is None:
-            self.engine = create_engine(threads=1)
-        result = self.engine(np.asarray(label.resize((label.width*3, label.height*3)))[:, :, ::-1].copy())[0]
-        text = ''.join(extract_texts(result)).replace(' ', '')
-        match = re.fullmatch(r'(?:仓库)?([0-9]{1,2})', text.strip())
-        if match and 1 <= int(match[1]) <= 20:
-            return int(match[1])
-        if getattr(self, "auto", None) is not None and self.running:
-            self.auto.log("OCR原文：" + text)
-        self.status.set("无法确认仓库编号：" + text)
 
     def stop(self):
         if self.running and self.seen:
@@ -437,18 +423,38 @@ class Warehouse:
         key=(hwnd,caption(hwnd))
         if self.bound is not None and key!=self.bound:self.previous=None;self.status.set('游戏窗口或标题改变，请停止后重新选择角色');return
         rect=wintypes.RECT()
-        if not user.GetWindowRect(hwnd,ctypes.byref(rect)):return
+        if not user.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+            self.previous = None
+            return
         im=capture_region(rect.left,rect.top,rect.right,rect.bottom); origin=locate(im)
         if origin is None:self.previous=None;return
-        x,y=origin; label=im.crop((x+14,y-29,x+121,y-5)); grid=im.crop((x,y,x+253,y+202))
-        # Cursor and tooltip can contaminate cells; require pointer outside grid.
-        point=wintypes.POINT();user.GetCursorPos(ctypes.byref(point))
-        if rect.left+x-10<=point.x<=rect.left+x+263 and rect.top+y-10<=point.y<=rect.top+y+212:self.previous=None;return
-        sig=np.asarray(im.crop((x,y-30,x+253,y+202))).astype('int16')
-        if self.previous is None or distance(sig,self.previous)>1.5:self.previous=sig;return
-        if self.saved is not None and distance(sig,self.saved)<1.5:return
-        page = self.read_page(label)
-        if page is None:return
-        if user.GetForegroundWindow()!=hwnd or caption(hwnd)!=key[1]:self.previous=None;return
-        self.bound=key; self.store.save(self.role.get().strip(),page,cells(im,origin)); self.saved=sig; self.seen.add(page); self.update_progress()
+        x, y = origin
+        point = wintypes.POINT()
+        if (not user.GetCursorPos(ctypes.byref(point)) or
+                (rect.left+x-10 <= point.x <= rect.left+x+263 and
+                 rect.top+y-10 <= point.y <= rect.top+y+212)):
+            self.previous = None
+            return
+        page = selected_tab(im, origin)
+        if page is None:
+            self.previous = None
+            self.status.set("无法确认选中页签，已暂停写入。请完整显示仓库下方的页签。")
+            return
+        sig = np.asarray(im.crop((x, y, x+253, y+202)), dtype=np.int16)
+        # Identical names and contents can occur on different pages.
+        frame_key = (key, origin, page)
+        prior, self.previous = self.previous, (frame_key, sig)
+        if prior is None or prior[0] != frame_key or distance(sig, prior[1]) > 1.5:
+            return
+        if self.saved is not None and self.saved[0] == page and distance(sig, self.saved[1]) < 1.5:
+            self.status.set(f"仓库{page}已录入，请继续翻页")
+            return
+        if user.GetForegroundWindow() != hwnd or caption(hwnd) != key[1]:
+            self.previous = None
+            return
+        self.bound = key
+        self.store.save(self.role.get().strip(), page, cells(im, origin))
+        self.saved = (page, sig)
+        self.seen.add(page)
+        self.update_progress()
         self.progress.set('本轮 %d/20：'%len(self.seen)+'、'.join(map(str,sorted(self.seen))));self.status.set('已录入仓库%d，请继续翻页'%page);self.refresh()

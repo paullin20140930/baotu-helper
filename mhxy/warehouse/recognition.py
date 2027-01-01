@@ -17,6 +17,22 @@ def locate(image):
         return None
     return x,y
 
+def selected_tab(image, origin):
+    """Identify the single depressed tab by its rim and dark inset, not its text."""
+    rgb = np.asarray(image)
+    x, y = origin
+    hits = []
+    for i in range(20):
+        left, top = (x + 21*i, y + 211) if i < 7 else (x + 8 + 21*(i-7), y + 252)
+        patch = rgb[top:top+4, left+4:left+15, 2]
+        if patch.shape != (4, 11):
+            continue
+        rim, inset = np.median(patch[0]), np.median(patch[1:])
+        if 115 <= rim <= 185 and inset < 95 and rim - inset > 55:
+            hits.append(i+1)
+    return hits[0] if len(hits) == 1 else None
+
+
 def cells(image, origin):
     x,y = origin
     return [image.crop((x+round(c*50.6)+3,y+round(r*50.6)+3,

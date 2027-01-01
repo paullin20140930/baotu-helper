@@ -20,13 +20,12 @@ class AutomaticTests(unittest.TestCase):
         self.scan.capture = Mock()
         self.scan.guard = Mock()
         self.save = Mock()
-        self.read = Mock(side_effect=lambda im: im.getpixel((0, 0))[0]//10)
         dll = patch("mhxy.warehouse.automatic.ctypes.windll", create=True)
         self.wheel = dll.start().user32.mouse_event
         self.addCleanup(dll.stop)
 
     def tick(self):
-        return self.scan.tick(self.read, self.save)
+        return self.scan.tick(self.save)
 
     def page(self, number, occupied=True):
         self.scan.tab = number
@@ -40,7 +39,6 @@ class AutomaticTests(unittest.TestCase):
         self.assertTrue(reason)
         self.assertEqual([c.args[0] for c in self.save.call_args_list], list(range(1, 21)))
         self.assertEqual(len(self.scan.skipped), 0)
-        self.read.assert_called_once()
         self.assertEqual(self.wheel.call_count, 19)
         self.wheel.assert_called_with(0x0800, 0, 0, -120, 0)
 
@@ -72,15 +70,23 @@ class AutomaticTests(unittest.TestCase):
 
     def test_unreadable_initial_page(self):
         self.scan.capture.return_value = frame(1)
-        self.scan.tick(lambda im: None, self.save)
+        self.tick()
         self.scan.deadline = 0
-        self.assertIn("无法识别", self.scan.tick(lambda im: None, self.save))
+        self.assertIn("无法识别", self.tick())
         self.wheel.assert_not_called()
         self.save.assert_not_called()
 
+    def test_first_tab_must_be_stable_and_overrides_label(self):
+        self.scan.capture.return_value = frame(1)
+        for page in (5, 9):
+            self.scan.tab = page
+            self.tick()
+            self.save.assert_not_called()
+        self.tick()
+        self.assertEqual(self.save.call_args.args[0], 9)
+
     def test_non_numeric_and_identical_names_after_start(self):
         self.page(6)
-        self.read.side_effect = AssertionError("不应再次 OCR")
         for tab in [7, 8]:
             self.scan.tab = tab
             self.scan.capture.return_value = frame(6)
@@ -96,7 +102,6 @@ class AutomaticTests(unittest.TestCase):
         self.scan.deadline = 0
         self.assertIn("页签", self.tick())
         self.save.assert_called_once()
-        self.read.assert_called_once()
 
     def test_wrap_is_not_a_forward_step(self):
         self.page(19)
@@ -104,7 +109,7 @@ class AutomaticTests(unittest.TestCase):
         self.save.assert_called_once()
 
     def test_selected_tab_in_both_rows(self):
-        from mhxy.warehouse.automatic import selected_tab
+        from mhxy.warehouse.recognition import selected_tab
         for i in (0, 6, 7, 9, 18, 19):
             panel = Image.new("RGB", (300, 275), "#404040")
             x, y = (21*i, 211) if i < 7 else (8+21*(i-7), 252)
@@ -123,3 +128,43 @@ class AutomaticTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "失焦"):
             self.page(1)
         self.wheel.assert_not_called()
+
+
+class ManualTabTests(unittest.TestCase):
+    @patch("mhxy.warehouse.desktop.ctypes.windll", create=True)
+    @patch("mhxy.warehouse.desktop.identity", return_value="game")
+    @patch("mhxy.warehouse.desktop.caption", return_value="角色")
+    @patch("mhxy.warehouse.desktop.locate", return_value=(30, 90))
+    @patch("mhxy.warehouse.desktop.capture_region")
+    def test_identical_pages_and_ambiguous_selection(self, grab, locate, caption, identity, dll):
+        from mhxy.warehouse.desktop import Warehouse
+        warehouse = Warehouse.__new__(Warehouse)
+        warehouse.bound = warehouse.previous = warehouse.saved = None
+        warehouse.seen = set()
+        warehouse.role = warehouse.progress = warehouse.status = Mock()
+        warehouse.store = Mock()
+        warehouse.refresh = warehouse.update_progress = Mock()
+        dll.user32.GetForegroundWindow.return_value = 42
+        panel = Image.new("RGB", (600, 400), "#404040")
+        panel.paste(frame(1), (30, 60))
+
+        def scan(*tabs):
+            im = panel.copy()
+            draw = ImageDraw.Draw(im)
+            for n in tabs:
+                x = 30 + 21*(n-1)
+                draw.line((x, 301, x+18, 301), fill="#608096")
+            grab.return_value = im
+            warehouse.scan()
+
+        scan(3)
+        scan(3, 4)
+        scan(3)
+        warehouse.store.save.assert_not_called()
+        scan(3)
+        scan(3)
+        scan(4)
+        scan(4)
+        scan()
+        scan()
+        self.assertEqual([c.args[1] for c in warehouse.store.save.call_args_list], [3, 4])
