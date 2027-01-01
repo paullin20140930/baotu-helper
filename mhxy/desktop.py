@@ -281,6 +281,9 @@ class Assistant:
 
 
 class Hotkeys:
+    pair = None
+    binding = None
+
     def __init__(self, frame):
         self.frame = frame
         self.proc = None
@@ -298,6 +301,19 @@ class Hotkeys:
             line.pack(fill="x", pady=4)
             label(line, key, 11, JADE, "bold", width=7, anchor="w").pack(side="left")
             label(line, text).pack(side="left")
+        self.fixed = tk.BooleanVar(frame)
+        row = tk.Frame(panel, bg="white")
+        row.pack(fill="x", pady=(10, 0))
+        tk.Checkbutton(row, text="固定双窗口", variable=self.fixed, bg="white",
+                       command=self.change_pair).pack(side="left")
+        self.bind_buttons = {}
+        for side, title in (("A", "四开"), ("B", "单开")):
+            control = button(row, f"绑定 {side} · {title}", lambda k=side: self.bind_game(k), "secondary")
+            control.pack(side="left", padx=5)
+            control.configure(state="disabled")
+            self.bind_buttons[side] = control
+        self.pair_hint = label(panel, "自动模式 · 1 / 2 选择最靠前的另一个游戏窗口", 10, MUTED)
+        self.pair_hint.pack(anchor="w", pady=(5, 0))
         controls = tk.Frame(panel, bg="white")
         controls.pack(fill="x", pady=(16, 0))
         self.toggle = button(controls, "启动快捷键", self.switch)
@@ -305,8 +321,43 @@ class Hotkeys:
         button(controls, "停止", self.stop, "secondary").pack(side="left", padx=10)
         label(panel, "如果游戏以管理员身份运行，请退出助手，右键主程序选择「以管理员身份运行」。", 10, MUTED).pack(anchor="w", pady=(12, 0))
 
+    def change_pair(self):
+        self.stop()
+        self.pair = {} if self.fixed.get() else None
+        for control in self.bind_buttons.values():
+            control.configure(state="normal" if self.fixed.get() else "disabled")
+        self.pair_hint.configure(text="固定模式 · 分别绑定 A 和 B，再启动快捷键。1 / 2 / 3 只在 A 触发。"
+                                 if self.fixed.get() else "自动模式 · 1 / 2 选择最靠前的另一个游戏窗口")
+
+    def bind_game(self, side):
+        self.stop()
+        self.pair.pop(side, None)
+        self.pair_hint.configure(text=f"请在 3 秒内切到窗口 {side}，保持前台直到绑定完成")
+        self.binding = self.frame.after(3000, self.capture_game, side)
+
+    def capture_game(self, side):
+        from .game import identity
+        from .yacha_desktop import foreground
+        self.binding = None
+        hwnd, pid = foreground()
+        path = identity(hwnd) if hwnd and pid else None
+        other = self.pair.get("B" if side == "A" else "A")
+        if not path:
+            hint = "未检测到游戏主窗口，请重新绑定"
+        elif other and other[0] == hwnd:
+            hint = "A 和 B 不能是同一窗口，请重新绑定"
+        elif other and other[2] != path:
+            hint = "两个窗口须来自同一游戏程序，请重新绑定"
+        else:
+            self.pair[side] = (hwnd, pid, path)
+            hint = "请启动快捷键，1 / 2 / 3 只在 A 触发" if len(self.pair) == 2 else "请继续绑定另一窗口"
+        ids = "  ".join(f"{k} · {self.pair[k][0] if k in self.pair else '未绑定'}" for k in "AB")
+        self.pair_hint.configure(text=f"{ids}    {hint}")
+
     def update_mode(self):
         if self.proc is None or self.proc.poll() is not None:
+            return None
+        if self.pair is not None:  # Never restore a fixed session in automatic mode.
             return None
         # Query the script directly, including when its status label is stale.
         if self.hwnd:
@@ -318,6 +369,18 @@ class Hotkeys:
         # Fail closed if the script has not started or is no longer responding.
         return "off"
 
+    def check_pair(self):
+        if self.pair is None:
+            return True
+        from .game import window_pid
+        for side, (hwnd, pid, _) in list(self.pair.items()):
+            if window_pid(hwnd) != pid:
+                self.stop()
+                del self.pair[side]
+                self.pair_hint.configure(text=f"窗口 {side} 已失效，请重新绑定后启动快捷键")
+                return False
+        return True
+
     def start(self, paused=False):
         if self.proc is not None:
             return
@@ -325,6 +388,15 @@ class Hotkeys:
         args = [str(folder / "AutoHotkey64.exe"), "SuiteHotkeys.ahk", "--managed"]
         if paused:
             args.append("--paused")
+        if self.pair is not None:
+            if self.binding or len(self.pair) != 2:
+                self.status.configure(text="请先完成 A、B 两个窗口的绑定")
+                return
+            if not self.check_pair():
+                return
+            args.append("--pair")
+            for side in "AB":
+                args.extend(str(value) for value in self.pair[side][:2])
         self.proc = subprocess.Popen(args, cwd=folder)
         self.poll()
 
@@ -342,6 +414,8 @@ class Hotkeys:
             self.hwnd = None
             self.status.configure(text=f"启动失败 · 错误码 {code}" if code else "快捷键已停止", fg=INK)
             self.toggle.configure(text="启动快捷键", state="normal")
+            return
+        if not self.check_pair():
             return
         find = ctypes.windll.user32.FindWindowW
         find.restype = ctypes.c_void_p
@@ -365,6 +439,10 @@ class Hotkeys:
         self.timer = self.frame.after(250, self.poll)
 
     def stop(self):
+        if self.binding:
+            self.frame.after_cancel(self.binding)
+            self.binding = None
+            self.pair_hint.configure(text="绑定已取消，请重新选择窗口")
         if self.timer:
             self.frame.after_cancel(self.timer)
             self.timer = None

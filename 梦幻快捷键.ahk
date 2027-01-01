@@ -4,6 +4,23 @@
 
 CoordMode("Mouse", "Client")
 
+PairA := 0
+PairB := 0
+PairPidA := 0
+PairPidB := 0
+for argIndex, argValue in A_Args {
+    if argValue = "--pair" {
+        if A_Args.Length != argIndex + 4
+            ExitApp(20)
+        PairA := Integer(A_Args[argIndex+1])
+        PairPidA := Integer(A_Args[argIndex+2])
+        PairB := Integer(A_Args[argIndex+3])
+        PairPidB := Integer(A_Args[argIndex+4])
+        if !PairA || !PairB || PairA = PairB || !PairPidA || !PairPidB
+            ExitApp(20)
+    }
+}
+
 RunningMode := ""
 BattleTrace := ""
 SoloWindow := 0
@@ -107,6 +124,13 @@ TextFocused() {
 }
 
 if A_Args.Length && A_Args[1] = "--self-test" {
+    PairA := 100
+    PairB := 200
+    if OtherClient(100) != 200 || OtherClient(300) || PairReady(false)
+        ExitApp(21)
+    PairA := PairB := 0
+    if !PairReady(false)
+        ExitApp(22)
     traceFile := A_Temp "\MHXY-hotkey-test-" DllCall("GetCurrentProcessId") ".log"
     BattleTrace := "自检开始"
     TraceOne("切回成功")
@@ -265,10 +289,11 @@ ToggleHotkeys() {
 ~2::MarkTyping()
 ~3::MarkTyping()
 ~4::MarkTyping()
-#HotIf
+#HotIf !PairA || WinActive("ahk_id " PairA)
 1::OperateAll("!q")
 2::OperateAll("!d")
 3::JoinTeam()
+#HotIf
 4::SelectFirstOption()
 
 
@@ -317,8 +342,12 @@ BeginOperation(mode) {
 }
 
 ShouldStop() {
-    global CancelRequested
-    return CancelRequested || A_IsSuspended
+    global CancelRequested, RunningMode
+    if CancelRequested || A_IsSuspended
+        return true
+    if PairA && (RunningMode = "battle" || RunningMode = "team")
+        return !PairReady() || (RunningMode = "team" && !WinActive("ahk_id " PairA))
+    return false
 }
 
 EndOperation() {
@@ -389,7 +418,26 @@ SoloInput(key) {
     }
 }
 
+PairReady(warn := true) {
+    if !PairA
+        return true
+    try {
+        if WinGetPID(PairA) = PairPidA && WinGetPID(PairB) = PairPidB
+            && IsOtherGame(0, PairA, WinGetTitle(PairA))
+            && IsOtherGame(PairA, PairB, WinGetTitle(PairB))
+            && WinGetProcessPath(PairA) = WinGetProcessPath(PairB)
+            return true
+    }
+    if warn {
+        ToolTip("固定窗口失效，请在快捷键页重新绑定 A / B")
+        SetTimer(() => ToolTip(), -3000)
+    }
+    return false
+}
+
 OtherClient(origin) {
+    if PairA
+        return origin = PairA ? PairB : 0
     ; WinGetList returns topmost first. Ignore the assistant, chat and task switcher.
     for hwnd in WinGetList() {
         try {
@@ -480,6 +528,8 @@ FinishSolo(origin, target, manual) {
 OperateAll(key) {
     global BattleTrace, CancelRequested
     origin := WinExist("A")
+    if PairA && (origin != PairA || !PairReady())
+        return
     if !origin || !IsOtherGame(0, origin, WinGetTitle(origin)) || !BeginOperation("battle")
         return
     try {
@@ -525,6 +575,8 @@ OperateAll(key) {
 ; ====================
 
 JoinTeam() {
+    if PairA && (!WinActive("ahk_id " PairA) || !PairReady())
+        return
     if !BeginOperation("team")
         return
 
