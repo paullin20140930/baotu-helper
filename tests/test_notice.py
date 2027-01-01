@@ -106,17 +106,26 @@ class SceneTests(unittest.TestCase):
 
     def test_only_new_notice_wakes_detector(self):
         from mhxy.yacha_desktop import SceneWindow, watch_chat
-        stop, events, scene = Mock(), Queue(), SceneWindow()
-        stop.is_set.side_effect = [False, False, True]
+        from threading import Thread
+        stop, events, scene = Event(), Queue(), SceneWindow()
+        chat = np.array(Image.open(SAMPLE))[:, :324]
+        first = chat.copy()
+        first[390:480] = 0
+        frames = iter([first, chat, first])
         with patch.dict("sys.modules", mss=MagicMock()), patch("mhxy.yacha_desktop.create_engine"), \
                 patch("mhxy.yacha_desktop.chat_region", return_value=(1, 1, 800, 600)), \
-                patch("mhxy.yacha_desktop.chat_area"), patch("mhxy.yacha_desktop.chat_frames"), \
-                patch("mhxy.yacha_desktop.Notices") as reader:
-            reader.return_value.update.side_effect = [[], ["花果山"]]
-            watch_chat(stop, events, (1, 2), scene)
-        self.assertTrue(scene.wake.is_set())
-        self.assertEqual(events.get_nowait(), ("notice", ["花果山"]))
-        self.assertTrue(events.empty())
+                patch("mhxy.yacha_desktop.chat_area"), patch("mhxy.yacha_desktop.chat_frames") as source:
+            source.grab.side_effect = lambda *args: next(frames, first)
+            worker = Thread(target=watch_chat, args=(stop, events, (1, 2), scene), daemon=True)
+            worker.start()
+            try:
+                self.assertEqual(events.get(timeout=2), ("notice", ["花果山"]))
+                self.assertTrue(scene.wake.is_set())
+            finally:
+                stop.set()
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(events.empty())
 
     def test_standby_does_not_capture_until_trigger(self):
         from threading import Thread
@@ -154,7 +163,7 @@ class ChatFrameTests(unittest.TestCase):
             frames.grab(screen, 1, box)
             self.assertEqual(screen.grab.call_count, 1)
             frames.grab(screen, 2, box)
-            clock.return_value = 10.1
+            clock.return_value = 10.05
             frames.grab(screen, 2, box)
             self.assertEqual(screen.grab.call_count, 3)
 
@@ -182,3 +191,33 @@ class BackgroundChatTests(unittest.TestCase):
         user.IsIconic.return_value = False
         user.IsWindowVisible.return_value = False
         self.assertIsNone(chat_region(target))
+
+
+class ChatWorkerTests(unittest.TestCase):
+    def test_one_frame_notice_survives_busy_reader(self):
+        from mhxy.notice import ChatWorker
+        started, release, done = Event(), Event(), Event()
+        samples = []
+
+        def process(image, stamp):
+            if not samples:
+                started.set()
+                release.wait(2)
+            samples.append(stamp)
+            if stamp == 3:
+                done.set()
+
+        worker = ChatWorker(Event(), process)
+        first = np.zeros((20, 80, 3), np.uint8)
+        try:
+            worker.submit(first, 0)
+            self.assertTrue(started.wait(2))
+            worker.submit(first.copy(), 1)
+            worker.submit(first + 1, 2)
+            worker.submit(first, 3)
+            release.set()
+            self.assertTrue(done.wait(2))
+            self.assertEqual(samples, [0, 2, 3])
+        finally:
+            release.set()
+            worker.close()

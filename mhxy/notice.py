@@ -1,5 +1,7 @@
 """Recognize new 梦魇夜叉 system messages in a scrolling chat panel."""
 from pathlib import Path
+from queue import Empty, Full, Queue
+from threading import Event, Thread
 import os
 import re
 
@@ -149,8 +151,64 @@ class ChatFrames:
                 shot = screen.grab(dict(left=x, top=y, width=w, height=h))
                 self.rgb = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2RGB)
                 self.key = key
-                self.until = monotonic() + .075
+                self.until = monotonic() + .035
             return self.rgb
 
 
 chat_frames = ChatFrames()
+
+
+# Allow the same frame to be shared by concurrent watchers, but never reuse it
+# for the next 50 ms sample. Scene detector timing is independent.
+CHAT_INTERVAL = .05
+
+
+class ChatWorker:
+    """Keep capturing during OCR. Keep the baseline and a bounded rolling backlog."""
+    def __init__(self, stop, process):
+        self.stop = stop
+        self.closed = Event()
+        self.process = process
+        self.pending = Queue(maxsize=8)
+        self.previous = None
+        self.error = None
+
+    def submit(self, rgb, *context):
+        if self.previous is not None and self.previous.shape == rgb.shape:
+            if self.previous is rgb or not cv2.norm(self.previous, rgb, cv2.NORM_INF):
+                return
+        item = (rgb, *context)
+        if self.previous is None:
+            # First visible messages are always the baseline, even if the OCR
+            # model takes longer to initialize than the queue takes to fill.
+            self.previous = rgb
+            Thread(target=self._run, args=(item,), daemon=True).start()
+            return
+        self.previous = rgb
+        try:
+            self.pending.put_nowait(item)
+        except Full:
+            try:
+                self.pending.get_nowait()
+            except Empty:
+                pass
+            self.pending.put_nowait(item)
+
+    def _run(self, item):
+        try:
+            while not self.stop.is_set() and not self.closed.is_set():
+                if item is not None:
+                    self.process(*item)
+                try:
+                    item = self.pending.get(timeout=.2)
+                except Empty:
+                    item = None
+        except Exception as exc:
+            self.error = exc
+
+    def check(self):
+        if self.error is not None:
+            raise self.error
+
+    def close(self):
+        self.closed.set()

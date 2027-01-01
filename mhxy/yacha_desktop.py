@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
 from .desktop import BG, JADE, MUTED, button, label
-from .notice import Notices, chat_area, chat_frames
+from .notice import CHAT_INTERVAL, ChatWorker, Notices, chat_area, chat_frames
 from .markers import Markers, bounds
 from .ocr import create_engine
 from .tiandi import Tiandi
@@ -81,22 +81,34 @@ class SceneWindow:
 
 
 def watch_chat(stop, events, target, scene):
+    notices = None
+
+    def process(rgb, captured):
+        nonlocal notices
+        if notices is None:
+            notices = Notices(create_engine(threads=1))
+        maps = notices.update(rgb, captured)
+        if maps and not stop.is_set():
+            scene.trigger()
+            events.put(("notice", maps))
+
+    worker = ChatWorker(stop, process)
     try:
         import mss
-        notices = Notices(create_engine(threads=1))
         with mss.mss() as screen:
             while not stop.is_set():
+                started = monotonic()
+                worker.check()
                 area = chat_region(target)
                 if area:
                     rgb = chat_frames.grab(screen, target, chat_area(area))
                     if chat_region(target) == area:
-                        maps = notices.update(rgb, monotonic())
-                        if maps:
-                            scene.trigger()
-                            events.put(("notice", maps))
-                stop.wait(.15)
+                        worker.submit(rgb, monotonic())
+                stop.wait(max(.005, CHAT_INTERVAL - (monotonic() - started)))
     except Exception as exc:
         events.put(("chat_error", str(exc)))
+    finally:
+        worker.close()
 
 
 def scene_pause(mode, elapsed):

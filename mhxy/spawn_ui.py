@@ -14,7 +14,7 @@ from .spawns import DISHA, KING, STAR, Reader, enabled_at
 def watch(stop, out, kinds):
     import mss
     from .game import TITLE, caption
-    from .notice import chat_area, chat_frames
+    from .notice import CHAT_INTERVAL, ChatWorker, chat_area, chat_frames
     from .ocr import create_engine
     from .yacha_desktop import foreground, region
 
@@ -25,10 +25,24 @@ def watch(stop, out, kinds):
             previous = value
             out.put((value, None))
 
+    reader = None
+
+    def process(rgb, when, captured):
+        nonlocal reader
+        if reader is None:
+            reader = Reader(create_engine(threads=1))
+        for event in reader.update(rgb, kinds, when, captured):
+            if not stop.is_set():
+                out.put((when.strftime("%H:%M:%S"), event))
+
+    worker = ChatWorker(stop, process)
     try:
-        reader = None
         with mss.mss() as screen:
-            while not stop.wait(.25):
+            delay = 0
+            while not stop.wait(delay):
+                started = monotonic()
+                delay = .25
+                worker.check()
                 when = datetime.now()
                 if not enabled_at(kinds, when) and not (when.minute == 59 and when.second >= 50):
                     status("等待整点")
@@ -38,9 +52,6 @@ def watch(stop, out, kinds):
                 if not area:
                     status("等待游戏前台")
                     continue
-                if reader is None:
-                    status("正在准备识别")
-                    reader = Reader(create_engine())
                 box = chat_area(area)
                 if foreground() != target:
                     continue
@@ -48,10 +59,12 @@ def watch(stop, out, kinds):
                 if foreground() != target:
                     continue
                 status("监控中")
-                for event in reader.update(rgb, kinds, datetime.now(), monotonic()):
-                    out.put((when.strftime("%H:%M:%S"), event))
+                worker.submit(rgb, when, monotonic())
+                delay = max(.005, CHAT_INTERVAL - (monotonic() - started))
     except Exception as error:
         out.put(("监控停止 · " + str(error), None))
+    finally:
+        worker.close()
 
 
 SKY = "天罡"
