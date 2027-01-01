@@ -91,7 +91,7 @@ class Warehouse:
         footer = ttk.Frame(frame)
         footer.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
         ttk.Label(footer, textvariable=self.summary).pack(side="left")
-        ttk.Label(footer, text="Ctrl+F 查询   F2 命名   Ctrl+C 复制位置").pack(side="right")
+        ttk.Label(footer, text="Ctrl+F 查询   F2 命名/纠错   Ctrl+C 复制位置").pack(side="right")
         self.results = panel=ttk.Frame(frame); panel.pack(fill='both',expand=True,padx=12,pady=(0,12))
         self.tree=ttk.Treeview(panel,columns=('role','page','slot','count'),show='tree headings',selectmode='extended',style='Warehouse.Treeview')
         self.horizontal = ttk.Scrollbar(panel, orient="horizontal", command=self.tree.xview)
@@ -102,7 +102,8 @@ class Warehouse:
         self.tree.tag_configure("detail", foreground="#15394b", font=("Microsoft YaHei", 10, "bold"))
         self.tree.bind("<Escape>", self.escape_search)
         self.query.trace_add("write", self.queue_search)
-        self.tree.bind("<F2>", lambda e: self.rename())
+        self.tree.event_add("<<WarehouseRename>>", "<F2>")
+        self.tree.bind("<<WarehouseRename>>", lambda e: self.rename())
         self.tree.bind("<Return>", self.open_selection)
         self.tree.bind("<Control-c>", self.copy_locations)
         self.tree.bind("<Double-1>", self.double_click)
@@ -361,9 +362,14 @@ class Warehouse:
         for i,tile in enumerate(self.tiles,1):
             tile.configure(bg='#194e4c' if i in self.seen else '#e5eceb',fg='white' if i in self.seen else '#194e4c')
     def rename(self):
-        kinds=set()
-        for iid in self.tree.selection():
-            kinds.add(int(iid.split(':')[1]))
+        selected = self.tree.selection()
+        if any(iid.startswith("slot:") for iid in selected):
+            if len(selected) == 1:
+                self.correct()
+            else:
+                self.status.set("纠错请只选一个格子，批量命名请只选类别")
+            return
+        kinds = {int(iid.split(":")[1]) for iid in selected}
         if not kinds:
             self.status.set("请先在列表中选择要命名的物品")
             return

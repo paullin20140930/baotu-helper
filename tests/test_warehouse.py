@@ -184,6 +184,30 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(len(p.locations), 4)
         self.assertFalse(p.tree.exists(first))
 
+    def test_f2_moves_only_selected_slot(self):
+        p = self.page
+        db = p.store.db
+        db.execute("INSERT INTO slot_images SELECT '角色甲',1,0,icon FROM kinds WHERE id=1")
+        p.refresh()
+        p.tree.item("kind:1", open=True)
+        p.tree.selection_set("slot:1:1:0:角色甲")
+        p.tree.focus_force()
+        self.root.after(60, self.root.quit)
+        self.root.mainloop()
+        with patch("mhxy.warehouse.desktop.ask_item", return_value="九转回魂丹"), \
+                patch("mhxy.warehouse.desktop.messagebox.askyesno", return_value=False):
+            self.assertIs(self.root.focus_get(), p.tree)
+            self.assertIn("<Key-F2>", p.tree.event_info("<<WarehouseRename>>"))
+            p.tree.event_generate("<<WarehouseRename>>")
+        self.assertIn("slot:2:1:0:角色甲", p.locations)
+        self.assertIn("slot:1:2:6:角色乙", p.locations)
+        self.assertEqual(len(p.locations), 4)
+        self.assertEqual(len(p.index.groups), 3)
+        p.tree.selection_set("kind:1", "slot:2:1:0:角色甲")
+        with patch("mhxy.warehouse.desktop.ask_item") as ask:
+            p.rename()
+            ask.assert_not_called()
+
     def test_merge_shows_current_name_before_alias(self):
         p = self.page
         db = p.store.db
