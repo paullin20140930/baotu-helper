@@ -64,6 +64,7 @@ class SpawnAlerts:
     def __init__(self, root, parent):
         self.root = root
         self.stop = Event()
+        self.suspended = False
         self.history = []
         self.latest = {}
         self.flags = {kind: tk.BooleanVar(root) for kind, _ in OPTIONS}
@@ -95,10 +96,27 @@ class SpawnAlerts:
     def close(self):
         self.stop.set()
 
+    def suspend(self):
+        """Pause selected announcements without changing saved preferences."""
+        if self.suspended or not any(self.flags[k].get() for k in NOTICE_KINDS):
+            return
+        self.suspended = True
+        self.close()
+        self.latest.clear()
+        self.status.set("公告已暂停 · 保留勾选")
+
+    def resume(self):
+        if self.suspended:
+            self.suspended = False
+            self.change()
+
     def change(self):
         self.close()
         kinds = {k for k in NOTICE_KINDS if self.flags[k].get()}
         self.latest = {k: v for k, v in self.latest.items() if k in kinds}
+        if self.suspended:
+            self.status.set("公告已暂停 · 保留勾选")
+            return
         self.status.set("公告准备中" if kinds else "公告未开启")
         if kinds:
             self.stop = Event()

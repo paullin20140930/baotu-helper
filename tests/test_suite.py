@@ -44,6 +44,7 @@ class SuiteTests(unittest.TestCase):
         hotkeys.proc = Mock()
         hotkeys.stop = Mock()
         app.root, app.nav = Mock(), Mock()
+        app.ui_state, app.monitor_control = Mock(), Mock()
         treasure = Mock(busy=False, editing=False, scanner=None)
         app.pages = {"快捷键": (Mock(), hotkeys), "首页": (Mock(), None),
                      "打图": (Mock(), treasure)}
@@ -54,6 +55,7 @@ class SuiteTests(unittest.TestCase):
         hotkeys.stop.assert_not_called()
         app.close()
         hotkeys.stop.assert_called_once()
+        app.monitor_control.close.assert_called_once()
         app.root.destroy.assert_called_once()
 
     def test_direct_navigation_preserves_current_page_if_blocked(self):

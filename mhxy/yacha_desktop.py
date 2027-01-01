@@ -37,6 +37,13 @@ def region(target):
     return chat_region(target) if foreground() == target else None
 
 
+def game_target(target):
+    """A valid, foreground 梦幻西游 client; HWND alone is insufficient."""
+    from .game import TITLE, caption
+    return bool(target and target[1] not in (0, os.getpid()) and region(target)
+                and TITLE.match(caption(target[0])))
+
+
 def chat_region(target):
     """Use the bound client even without focus, but never a recycled HWND."""
     user = ctypes.windll.user32
@@ -140,10 +147,11 @@ def observe(stop, events, target, path, mode, filters=(), chat=False, scene=None
 
 class Yacha:
     mode = "梦魇夜叉"
-    scene = manual = keys = bind_timer = None
+    scene = manual = keys = bind_timer = monitor_control = None
 
-    def __init__(self, frame, mode="梦魇夜叉", spawns=None):
+    def __init__(self, frame, mode="梦魇夜叉", spawns=None, monitor_control=None):
         self.spawns = spawns
+        self.monitor_control = monitor_control
         self.mode = mode
         self.frame = frame
         self.timer = self.stop_event = self.overlay = None
@@ -170,7 +178,8 @@ class Yacha:
             self.options.append(option)
             row = tk.Frame(frame, bg=BG)
             row.pack(anchor="w", padx=22)
-            self.keys = StatusKeys(foreground)
+            self.keys = StatusKeys(foreground, (lambda: self.monitor_control.chord)
+                                   if self.monitor_control else None)
             self.manual = button(row, "手动开启画面检测（5 分钟）", self.start_scene)
             self.manual.pack(side="left")
             self.bind_button = button(row, "仅绑定状态", self.bind_status, "secondary")
@@ -187,6 +196,14 @@ class Yacha:
             self.options = self.spawns.controls(filters)
             self.start.configure(text="开始场景监控")
             label(frame, "场景监控沿用首页的星宿设置。星宿和妖王公告可在首页开关。", 10, MUTED).pack(anchor="w", padx=22)
+        if self.monitor_control:
+            shortcut_row = tk.Frame(frame, bg=BG)
+            shortcut_row.pack(fill="x", padx=22, pady=(0, 6))
+            self.monitor_hint = label(shortcut_row, "", 10, MUTED, wraplength=570, justify="left")
+            self.monitor_hint.pack(side="left")
+            button(shortcut_row, "监控快捷键", lambda: self.monitor_control.edit(frame),
+                   "secondary").pack(side="right")
+            self.monitor_control.refresh_hint(self)
         self.status = label(frame, "", 12, JADE, "bold")
         self.status.pack(anchor="w", padx=22)
         hint = ("切走后仍识别可见的夜叉聊天栏，场景检测仅在绑定窗口处于前台时运行。"
@@ -208,7 +225,7 @@ class Yacha:
         else:
             self.key_hint.configure(text="状态快捷键需要 Windows")
 
-    def attach_status(self, target):
+    def attach_status(self, target, *, register_monitor=True):
         from .game import TITLE, caption
         self.bind_timer = None
         self.bind_button.configure(state="normal")
@@ -225,6 +242,8 @@ class Yacha:
             return
         self.bind_button.configure(text="停止状态切换")
         self.key_hint.configure(text=f"状态绑定窗口 {target[0]} · 仅在该窗口处于前台时响应")
+        if register_monitor and self.monitor_control:
+            self.monitor_control.bind(self, target)
 
     def reset_status(self):
         if self.bind_timer is not None:
@@ -289,11 +308,21 @@ class Yacha:
         if self.sound.get() and self.alerts.update(hits, monotonic()):
             self.play_sound()
 
-    def toggle(self):
+    def toggle(self, bound_target=None):
+        if bound_target is not None:
+            # A screenshot test or another window's pending/manual run is not
+            # a live monitor for this shortcut.
+            if not game_target(bound_target) or (self.stop_event and self.target != bound_target):
+                return
         if self.stop_event:
+            live = self.target is not None
             self.stop_monitor()
+            if live and self.spawns:
+                self.spawns.suspend()
         elif sys.platform == "win32":
-            self.begin(None)
+            # Reuse the same start logic/settings; only the already-verified
+            # bound window can skip the manual 3-second selection.
+            self.begin(None, bound_target=bound_target)
         else:
             self.status.configure(text="实时监控需要 Windows，可使用测试截图。")
 
@@ -315,7 +344,7 @@ class Yacha:
             if self.scene:
                 self.scene.trigger()
 
-    def begin(self, path):
+    def begin(self, path, bound_target=None):
         if self.keys and not path:
             if self.bind_timer is not None:
                 self.reset_status()
@@ -339,24 +368,28 @@ class Yacha:
         self.start.configure(text="停止场景监控" if self.mode == "天地" else "停止")
         self.preview.configure(image="", text="等待识别…")
         self.preview.image = None
-        self.countdown(0 if path else 3, path)
+        self.countdown(0 if path or bound_target is not None else 3, path, bound_target)
 
-    def countdown(self, seconds, path):
+    def countdown(self, seconds, path, bound_target=None):
         self.timer = None
         if seconds:
             self.status.configure(text=f"{seconds} 秒后绑定前台窗口，请切回游戏")
-            self.timer = self.frame.after(1000, self.countdown, seconds-1, path)
+            self.timer = self.frame.after(1000, self.countdown, seconds-1, path, bound_target)
             return
         if not path:
-            self.target = foreground()
+            self.target = bound_target if bound_target is not None else foreground()
             if self.keys:
                 self.bind_button.configure(state="normal")
-            if self.target[1] in (0, os.getpid()) or not region(self.target):
+            if not game_target(self.target):
                 self.stop_monitor()
-                self.status.configure(text="没有选中外部窗口，请重新开始并切回游戏。")
+                self.status.configure(text="没有选中梦幻西游游戏窗口，请重新开始并切回游戏。")
                 return
             if self.keys:
-                self.attach_status(self.target)
+                self.attach_status(self.target, register_monitor=False)
+            if self.monitor_control:
+                self.monitor_control.bind(self, self.target)
+            if self.spawns:
+                self.spawns.resume()
         self.status.configure(text="正在加载本地识别模型…")
         if self.chat.get() and not path:
             Thread(target=watch_chat, args=(self.stop_event, self.events, self.target, self.scene), daemon=True).start()

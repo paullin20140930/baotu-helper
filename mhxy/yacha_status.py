@@ -39,8 +39,9 @@ def load_rows():
 
 
 class StatusKeys:
-    def __init__(self, foreground):
+    def __init__(self, foreground, reserved=None):
         self.foreground = foreground
+        self.reserved = reserved
         self.rows = load_rows()
         self.mapping = bindings(self.rows)
         self.listener = self.target = self.text = None
@@ -48,6 +49,8 @@ class StatusKeys:
 
     def save(self, rows):
         mapping = bindings(rows)
+        if self.reserved and self.reserved() in mapping:
+            raise ValueError("该组合已用于监控总开关，请选择其他状态快捷键。")
         SETTINGS.parent.mkdir(parents=True, exist_ok=True)
         temp = SETTINGS.with_suffix(".tmp")
         temp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")

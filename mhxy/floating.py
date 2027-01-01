@@ -93,10 +93,19 @@ class Floating:
         app = self.app
         hot = app.pages["快捷键"][1] if app.hotkeys_running() else None
         market = app.pages["摆摊"][1] if app.active == "摆摊" else None
-        page = app.pages["梦魇夜叉"][1] if app.active == "梦魇夜叉" else None
+        control = getattr(app, "monitor_control", None)
+        bound = control.display_page() if control else None
+        page = bound or (app.pages["梦魇夜叉"][1] if app.active == "梦魇夜叉" else None)
         monitoring = page and page.target is not None
-        status = ("夜叉监控中" if page.area else "夜叉场景等待前台") if monitoring else None
-        notice = page.notice_text if monitoring and time.monotonic() < page.notice_until else None
+        if bound:
+            title = "夜叉" if page.mode == "梦魇夜叉" else page.mode
+            status = title + ("监控已开启" if monitoring else "监控已停止") + " · " + control.shortcut
+            if getattr(app.spawns, "suspended", False):
+                status += "\n系统公告已暂停"
+        else:
+            status = ("夜叉监控中" if page.area else "夜叉场景等待前台") if monitoring else None
+        notice = page.notice_text if (monitoring and getattr(page, "mode", "梦魇夜叉") == "梦魇夜叉"
+                                      and time.monotonic() < page.notice_until) else None
         keys = getattr(page, "keys", None)
         key_text = keys.text if keys else None
         state = (hot.status.cget("text") if hot else None,
@@ -120,8 +129,9 @@ class Floating:
             if key_text:
                 self.key_status.configure(text=key_text, fg="#83caff")
                 self.key_status.pack()
-            if monitoring:
-                self.yacha.configure(text=status, fg="#65edb2" if page.area else "#d7e3eb")
+            if status:
+                self.yacha.configure(text=status, fg=("#ff9292" if not monitoring else
+                                                     "#65edb2" if page.area else "#d7e3eb"))
                 self.yacha.pack()
                 if notice:
                     self.notice.configure(text=notice, fg="#ffea87")
@@ -129,7 +139,7 @@ class Floating:
             if state[4]:
                 self.spawn.configure(text=state[4])
                 self.spawn.pack()
-            if hot or market or monitoring or state[4] or key_text:
+            if hot or market or status or state[4] or key_text:
                 if not self.window.winfo_ismapped():
                     self.window.deiconify()
                     self.window.update_idletasks()

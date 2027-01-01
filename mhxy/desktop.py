@@ -47,6 +47,10 @@ class Assistant:
         self.pages = {}
         self.active = None
         self.ui_state = UIState()
+        from .monitor_control import MonitorControl, valid_shortcut
+        self.monitor_control = MonitorControl(self)
+        self.ui_state.register("monitor.shortcut", lambda: self.monitor_control.shortcut,
+                               self.monitor_control.set_shortcut, valid_shortcut)
         self.show("首页")
         saved = self.ui_state.data.get("active_page")
         target = next((name for name in FEATURES if PAGE_IDS.get(name) == saved), None)
@@ -201,7 +205,7 @@ class Assistant:
                     page = Market(frame, embedded=True)
                 elif name in ("梦魇夜叉", "天地"):
                     from .yacha_desktop import Yacha
-                    page = Yacha(frame, name, self.spawns)
+                    page = Yacha(frame, name, self.spawns, self.monitor_control)
                 else:
                     page = Hotkeys(frame)
             except Exception:
@@ -264,6 +268,8 @@ class Assistant:
                 self.show("首页")
                 self.restore_hotkeys(mode)
                 raise
+            if hasattr(self, "monitor_control"):
+                self.monitor_control.close()
             for name in ("天地", "梦魇夜叉"):
                 entry = self.pages.get(name)
                 if entry is not None:

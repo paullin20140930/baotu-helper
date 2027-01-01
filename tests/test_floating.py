@@ -107,3 +107,22 @@ class FloatingTests(unittest.TestCase):
         page.keys.text = None
         f.refresh()
         f.window.withdraw.assert_called_once()
+
+    @patch("mhxy.floating.sys.platform", "darwin")
+    def test_bound_monitor_status_visible_on_home_after_stop(self):
+        f = Floating.__new__(Floating)
+        f.last = None
+        f.window, f.hot, f.market, f.yacha, f.notice, f.spawn, f.key_status = (Mock() for _ in range(7))
+        page = SimpleNamespace(mode="天地", target=(1, 2), area=(0, 0, 1024, 768))
+        control = SimpleNamespace(display_page=lambda: page, shortcut="Shift+S")
+        spawns = SimpleNamespace(display=lambda: "", suspended=False)
+        f.app = SimpleNamespace(active="首页", pages={}, hotkeys_running=lambda: False,
+                                root=Mock(), monitor_control=control, spawns=spawns)
+        f.refresh()
+        self.assertIn("天地监控已开启", f.yacha.configure.call_args.kwargs["text"])
+        page.target = None
+        spawns.suspended = True
+        f.refresh()
+        self.assertIn("天地监控已停止", f.yacha.configure.call_args.kwargs["text"])
+        self.assertIn("系统公告已暂停", f.yacha.configure.call_args.kwargs["text"])
+        f.window.withdraw.assert_not_called()

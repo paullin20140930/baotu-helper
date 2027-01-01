@@ -150,6 +150,10 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
 
     if name in ("梦魇夜叉", "天地"):
         yacha = app.pages[name][1]
+        assert yacha.monitor_control is app.monitor_control
+        assert app.monitor_control.shortcut == "Shift+S"
+        assert "Shift+S" in yacha.monitor_hint.cget("text")
+        assert not app.monitor_control.bound
 
         if name == "梦魇夜叉":
             from mhxy.notice import Notices
