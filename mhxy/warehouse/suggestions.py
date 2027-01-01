@@ -39,7 +39,7 @@ class SuggestEntry(ttk.Entry):
             self.menu.destroy()
 
     def changed(self, *args):
-        if self.focus_get() == self:
+        if self.inline or self.focus_get() == self:
             self.show()
 
     def show(self):
@@ -48,12 +48,13 @@ class SuggestEntry(ttk.Entry):
             return
         if self.values is None:
             self.values = self.choices()
-        values = suggestions(self.values, self.variable.get())
+        values = suggestions(self.values, self.variable.get(), None if self.inline else 6)
         self.menu.delete(0, "end")
         if not values:
             return
         self.menu.insert("end", *values)
         if self.inline:
+            self.menu.yview_moveto(0)
             return
         self.menu.configure(height=len(values))
         self.menu.place(in_=self, x=0, rely=1, width=max(180, self.winfo_width()))
@@ -128,13 +129,18 @@ def ask_item(parent, title, prompt, choices, initial=""):
 
     entry = SuggestEntry(body, value, choices, save, inline=True, width=42)
     entry.pack(fill="x")
-    entry.bind("<FocusIn>", lambda e: entry.show())
+    entry.bind("<Map>", lambda e: entry.show())
     hint = ttk.Label(body, text="↓ 查看已有名称，回车选中。也可以直接输入新名称。")
     hint.pack(anchor="w", pady=8)
-    entry.menu.configure(height=6)
-    entry.menu.pack(fill="x", pady=(0, 12))
-    ttk.Button(body, text="确认", command=save).pack(side="right")
-    ttk.Button(body, text="取消", command=dialog.destroy).pack(side="right", padx=8)
+    results = ttk.Frame(body)
+    results.pack(fill="x", pady=(0, 12))
+    scroll = ttk.Scrollbar(results, command=entry.menu.yview)
+    scroll.pack(side="right", fill="y")
+    entry.menu.configure(height=6, yscrollcommand=scroll.set)
+    entry.menu.pack(in_=results, fill="x", expand=True)
+    entry.menu.lift()
+    ttk.Button(body, text="取消", command=dialog.destroy).pack(side="right")
+    ttk.Button(body, text="确认", command=save).pack(side="right", padx=(0, 8))
     dialog.bind("<Escape>", lambda e: dialog.destroy())
     center_dialog(dialog, parent)
     dialog.grab_set()

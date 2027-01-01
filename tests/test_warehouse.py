@@ -198,6 +198,7 @@ class WarehouseUI(unittest.TestCase):
         p = self.page
         p.tree.selection_set("kind:1", "kind:2")
         states = []
+        layout = []
         def type_names():
             dialog = next(w for w in p.frame.winfo_children() if isinstance(w, tk.Toplevel))
             try:
@@ -205,6 +206,10 @@ class WarehouseUI(unittest.TestCase):
                 entry = next(w for w in body.winfo_children() if isinstance(w, SuggestEntry))
                 entry.focus_force()
                 self.root.update_idletasks()
+                buttons = {w.cget("text"): w.winfo_x() for w in body.winfo_children()
+                           if w.winfo_class() == "TButton"}
+                entry.menu.yview_moveto(1)
+                layout.append((buttons["确认"] < buttons["取消"], entry.menu.yview()[0] > 0))
                 for text in ("金", "香", "无", None, ""):
                     if text is None:
                         entry.delete(entry.index("end")-1, "end")
@@ -220,6 +225,7 @@ class WarehouseUI(unittest.TestCase):
         self.assertIn("金香玉", states[0])
         self.assertIn("金创药", states[0])
         self.assertEqual(states[1], ("金香玉",))
+        self.assertEqual(layout, [(True, True)])
         self.assertEqual(states[2], ())
         self.assertEqual(states[3], states[1])
         self.assertIn("九转回魂丹", states[4])
