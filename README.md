@@ -2,7 +2,7 @@
 
 **[下载 MHXY-Win7-x64.zip](https://github.com/paullin20140930/baotu-helper/releases/latest/download/MHXY-Win7-x64.zip)**（约 96 MB）。也可在 [Releases](https://github.com/paullin20140930/baotu-helper/releases) 的 Assets 下选择这个文件，避免下载源码包。适用于 Windows 7 SP1 64 位环境，打图、摆摊、装备、天地、梦魇夜叉、快捷键共用一个软件窗口。
 
-在助手首页左下角点击 **使用说明**，即可用默认浏览器打开本页。查看 [更新公告](docs/changelog.md) 了解各版本的新增功能和修复。
+在助手首页左下角点击 **使用说明**，即可用默认浏览器打开本页。点击旁边的 **维护公告**，即可查看 [更新公告](docs/changelog.md)，了解各版本的新增功能和修复。
 
 ## 启动和退出游戏
 

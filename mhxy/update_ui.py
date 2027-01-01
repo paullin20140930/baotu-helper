@@ -13,15 +13,16 @@ from . import update
 
 
 README_URL = f"https://github.com/{update.REPO}/blob/main/README.md"
+CHANGELOG_URL = f"https://github.com/{update.REPO}/blob/main/docs/changelog.md"
 
 
-def open_guide(parent):
+def open_guide(parent, title="使用说明", url=README_URL):
     try:
-        if webbrowser.open_new_tab(README_URL):
+        if webbrowser.open_new_tab(url):
             return
     except (OSError, webbrowser.Error):
         pass
-    messagebox.showwarning("使用说明", f"无法打开默认浏览器，请手动访问\n{README_URL}", parent=parent)
+    messagebox.showwarning(title, f"无法打开默认浏览器，请手动访问\n{url}", parent=parent)
 
 
 class Updates:
@@ -37,6 +38,8 @@ class Updates:
         bar = tk.Frame(parent, bg=parent["bg"])
         bar.pack(fill="x", pady=(10, 0))
         ttk.Button(bar, text="使用说明", command=lambda: open_guide(parent)).pack(side="left")
+        ttk.Button(bar, text="维护公告", command=lambda: open_guide(
+            parent, "维护公告", CHANGELOG_URL)).pack(side="left", padx=(6, 0))
         self.button = ttk.Button(bar, text="检查更新", command=lambda: self.check(True))
         self.button.pack(side="right")
         self.text = tk.StringVar(value="v" + self.current)

@@ -23,6 +23,15 @@ class UpdateTests(unittest.TestCase):
         open_guide(None)
         self.assertIn(url, warning.call_args.args[1])
 
+    @patch("mhxy.update_ui.messagebox.showwarning")
+    @patch("mhxy.update_ui.webbrowser.open_new_tab", return_value=False)
+    def test_maintenance_link_fallback(self, browser, warning):
+        from mhxy.update_ui import CHANGELOG_URL, open_guide
+        open_guide(None, "维护公告", CHANGELOG_URL)
+        browser.assert_called_once_with("https://github.com/paullin20140930/baotu-helper/blob/main/docs/changelog.md")
+        self.assertEqual(warning.call_args.args[0], "维护公告")
+        self.assertIn(CHANGELOG_URL, warning.call_args.args[1])
+
     @patch("mhxy.update.time.sleep")
     def test_partial_cleanup_retries_after_done_is_removed(self, sleep):
         marker = self.work / "done"
