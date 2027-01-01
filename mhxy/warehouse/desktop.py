@@ -106,6 +106,7 @@ class Warehouse:
         self.tree.bind("<<WarehouseRename>>", lambda e: self.rename())
         self.tree.bind("<Return>", self.open_selection)
         self.tree.bind("<Control-c>", self.copy_locations)
+        self.tree.bind("<Shift-ButtonPress-1>", self.select_categories)
         self.tree.bind("<Double-1>", self.double_click)
         self.search.bind("<Escape>", self.escape_search)
         self.bind_search(frame)
@@ -203,6 +204,16 @@ class Warehouse:
             self.horizontal.pack(side="bottom", fill="x", before=self.tree)
         else:
             self.horizontal.pack_forget()
+
+    def select_categories(self, event):
+        # Tk includes collapsed descendants in its default Shift range.
+        anchor = self.tree.focus()
+        clicked = self.tree.identify_row(event.y)
+        parents = self.tree.get_children()
+        if anchor in parents and clicked in parents:
+            start, end = sorted((parents.index(anchor), parents.index(clicked)))
+            self.tree.selection_set(*parents[start:end+1])
+            return "break"
 
     def open_selection(self, event):
         iid = self.tree.focus()

@@ -184,6 +184,27 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(len(p.locations), 4)
         self.assertFalse(p.tree.exists(first))
 
+    def test_shift_selects_only_categories_for_batch_rename(self):
+        p = self.page
+        tree = p.tree
+        first, middle, last = tree.get_children()
+        self.assertFalse(any(tree.item(i, "open") for i in (first, middle, last)))
+
+        def click(iid, modifier=""):
+            x, y, width, height = tree.bbox(iid)
+            tree.event_generate(f"<{modifier}ButtonPress-1>", x=x+80, y=y+height//2)
+            tree.event_generate("<ButtonRelease-1>", x=x+80, y=y+height//2)
+
+        click(first)
+        click(last, "Control-")
+        self.assertEqual(set(tree.selection()), {first, last})
+        click(first)
+        click(last, "Shift-")
+        self.assertEqual(tree.selection(), (first, middle, last))
+        with patch("mhxy.warehouse.desktop.ask_item", return_value=None) as ask:
+            tree.event_generate("<<WarehouseRename>>")
+            ask.assert_called_once()
+
     def test_f2_moves_only_selected_slot(self):
         p = self.page
         db = p.store.db
