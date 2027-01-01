@@ -10,7 +10,7 @@ from .recognition import shape_feature, shape_distance
 
 ITEM_NAMES = """导标旗 合成旗 飞行符 摄妖香 藏宝图 高级藏宝图 五宝 金刚石 定魂珠
 夜光珠 龙鳞 避水珠 魔兽要诀 召唤兽内丹 宝石 金创药 金香玉 小还丹
-千年保心丹 风水混元丹 定神香 蛇蝎美人 九转回魂丹 佛光舍利子 十香返生丸 红雪散 五龙丹 花豆""".split()
+千年保心丹 风水混元丹 定神香 蛇蝎美人 九转回魂丹 佛光舍利子 十香返生丸 红雪散 五龙丹 花豆 装备""".split()
 
 
 def sample_icon(path):

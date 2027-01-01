@@ -121,6 +121,42 @@ class WarehouseUI(unittest.TestCase):
         self.page.show_results()
         self.assertEqual(len(self.page.locations), 2)
 
+    def test_correction_suggestion_requires_confirmation(self):
+        from mhxy.warehouse.suggestions import SuggestEntry
+        p = self.page
+        p.tree.selection_set("slot:3:1:3:角色甲")
+        states = []
+
+        def click_choice(button):
+            dialog = next(w for w in p.frame.winfo_children() if isinstance(w, tk.Toplevel))
+            try:
+                body = dialog.winfo_children()[0]
+                entry = next(w for w in body.winfo_children() if isinstance(w, SuggestEntry))
+                entry.insert(0, "z")
+                self.root.update_idletasks()
+                index = entry.menu.get(0, "end").index("装备")
+                x, y, width, height = entry.menu.bbox(index)
+                entry.menu.event_generate("<ButtonPress-1>", x=x+5, y=y+height//2)
+                entry.menu.event_generate("<ButtonRelease-1>", x=x+5, y=y+height//2)
+                self.root.update_idletasks()
+                selected = entry.menu.curselection()
+                states.append((entry.get(), entry.menu.get(selected[0]),
+                               entry.menu.cget("selectbackground"), p.item_name(3)))
+                next(w for w in body.winfo_children()
+                     if w.winfo_class() == "TButton" and w.cget("text") == button).invoke()
+            finally:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+
+        with patch.object(p.store, "correct", return_value=3) as correct:
+            self.root.after(100, click_choice, "取消")
+            p.correct()
+            correct.assert_not_called()
+            self.root.after(100, click_choice, "确认")
+            p.correct()
+            correct.assert_called_once_with("角色甲", 1, 3, "装备")
+        self.assertEqual(states, [("装备", "装备", "#1769c2", "未知物品")] * 2)
+
     def test_dialog_can_cancel(self):
         def cancel():
             for win in self.page.frame.winfo_children():
