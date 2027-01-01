@@ -43,6 +43,11 @@ class Calculator:
         return self.entry or format(self.value or Decimal(0), ".10g")
 
 
+def calculator_position(anchor_x, anchor_y, anchor_width, width, height):
+    """Right-align a calculator directly above the floating status window."""
+    return max(0, anchor_x + anchor_width - width), max(0, anchor_y - height)
+
+
 def open_calculator(root, anchor):
     win = tk.Toplevel(root)
     win.withdraw()
@@ -83,11 +88,9 @@ def open_calculator(root, anchor):
 
     win.bind("<KeyPress>", keyboard)
     win.update_idletasks()
-    x = anchor.winfo_rootx() + anchor.winfo_width() - win.winfo_reqwidth()
-    y = anchor.winfo_rooty() + anchor.winfo_height() + 32
-    if y + win.winfo_reqheight() > win.winfo_screenheight() - 48:
-        y = anchor.winfo_rooty() - win.winfo_reqheight() - 12
-    win.geometry(f"+{max(0, x)}+{max(30, y)}")
+    x, y = calculator_position(anchor.winfo_rootx(), anchor.winfo_rooty(), anchor.winfo_width(),
+                               win.winfo_reqwidth(), win.winfo_reqheight())
+    win.geometry(f"+{x}+{y}")
     win.deiconify()
     win.focus_force()
     return win

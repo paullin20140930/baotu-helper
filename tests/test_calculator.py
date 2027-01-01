@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from mhxy.calculator import Calculator
+from mhxy.calculator import Calculator, calculator_position
 from mhxy.floating import Floating
 
 
@@ -24,6 +24,12 @@ class CalculatorTests(unittest.TestCase):
         self.assertEqual(self.calculate("7/0="), "不能除以零")
         self.assertEqual(self.calculate("7/0=8+1="), "9")
         self.assertEqual(self.calculate("7*3C2="), "2")
+
+    def test_opens_directly_above_floating_status(self):
+        # Right edges align and the calculator's bottom touches the float's top.
+        self.assertEqual(calculator_position(500, 400, 220, 180, 210), (540, 190))
+        # If there is not enough space above, stop at the top screen edge.
+        self.assertEqual(calculator_position(500, 120, 220, 180, 210), (540, 0))
 
     @patch("mhxy.calculator.open_calculator")
     def test_one_window_without_toggling_hotkeys(self, create):
