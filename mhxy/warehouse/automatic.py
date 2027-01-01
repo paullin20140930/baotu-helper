@@ -130,13 +130,24 @@ class AutoScan:
         if not stable(sig, np.asarray(self.capture(), dtype=np.int16)):
             return "仓库画面已改变，请核对进度"
         self.guard()
+        is_empty = len(items) == 20 and all(empty(item) for item in items)
+        if is_empty:
+            # Confirm the preceding stable frame also contained no items.
+            from PIL import Image
+            prior_items = cells(Image.fromarray(previous.astype(np.uint8)), (0, 30))
+            if not all(empty(item) for item in prior_items):
+                if expired:
+                    return "空仓画面未稳定，请核对进度"
+                return
         save(page, items)
-        if all(empty(item) for item in items):
+        if is_empty:
             self.skipped.add(page)  # Tracks confirmed empty pages for the UI.
         self.visited.add(page)
         self.last = page
         self.retries = 0
         self.log("仓库%d保存成功，空页=%s" % (page, page in self.skipped))
+        if is_empty:
+            return "已录入%d页，第%d页为空，录入结束" % (len(self.visited), page)
         if page == 20 or len(self.visited) == 20 or self.rolls >= 60:
             return "已录入%d页，停止滚动" % len(self.visited)
         if not stable(sig, np.asarray(self.capture(), dtype=np.int16)):
