@@ -36,18 +36,22 @@ class Warehouse:
         style.configure('Warehouse.Treeview',rowheight=48,font=('Microsoft YaHei',10))
         style.configure('Warehouse.Treeview.Heading',font=('Microsoft YaHei',10,'bold'))
         header=tk.Frame(frame,bg='#194e4c'); header.pack(fill='x',padx=12,pady=(12,6))
-        tk.Label(header,text='仓库管理',bg='#194e4c',fg='white',font=('Microsoft YaHei',16,'bold')).pack(side='left',padx=12,pady=10)
+        tk.Label(header,text='仓库物品搜索',bg='#194e4c',fg='white',font=('Microsoft YaHei',16,'bold')).pack(side='left',padx=12,pady=10)
         self.overview = False
         self.columns_key = None
         self.view_button = ttk.Button(header, text="角色总览", command=self.toggle_overview)
         self.view_button.pack(side="left", padx=4)
         tk.Label(header,textvariable=self.status,bg='#194e4c',fg='white',wraplength=480).pack(side='right',padx=12)
         bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
-        ttk.Label(bar, text="搜索物品 / 分类 / 角色").pack(side="left")
+        style.configure("Warehouse.TEntry", padding=(10, 7))
+        ttk.Label(bar, text="物品 / 分类 / 角色").pack(side="left")
         self.search = SuggestEntry(bar, self.query, lambda: self.index.choices,
-                                   self.show_results, width=15)
+                                   self.show_results, width=18, style="Warehouse.TEntry",
+                                   font=("Microsoft YaHei", 13))
         self.search.pack(side="left", fill="x", expand=True, padx=5)
         ttk.Button(bar, text="清空", command=self.clear_search).pack(side="left")
+        bar = ttk.Frame(frame)
+        bar.pack(fill="x", padx=12, pady=(0, 4))
         ttk.Checkbutton(bar, text="仅未知物品", variable=self.unknown,
                         command=self.refresh).pack(side="left", padx=5)
         ttk.Button(bar, text="刷新", command=lambda: self.refresh(force=True)).pack(side="left")
@@ -91,6 +95,9 @@ class Warehouse:
         self.search.bind("<Escape>", self.escape_search)
         self.bind_search(frame)
         self.refresh()
+
+    def enter(self):
+        self.focus_search()
 
     def bind_search(self, widget):
         widget.bind("<Control-f>", self.focus_search)

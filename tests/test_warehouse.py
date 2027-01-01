@@ -250,3 +250,15 @@ class WarehouseUI(unittest.TestCase):
         p.open_selection(None)
         self.assertEqual(len(p.tree.get_children("kind:1")), 5)
         self.assertEqual(sql, [])
+
+    def test_page_entry_selects_previous_query(self):
+        p = self.page
+        p.query.set("月饼")
+        p.tree.focus_force()
+        p.enter()
+        self.root.update_idletasks()
+        self.assertIs(self.root.focus_get(), p.search)
+        self.assertTrue(p.search.selection_present())
+        p.search.delete("sel.first", "sel.last")
+        p.search.insert(0, "金香玉")
+        self.assertEqual(p.query.get(), "金香玉")
