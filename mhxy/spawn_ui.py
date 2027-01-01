@@ -44,7 +44,7 @@ def watch(stop, out, kinds):
                 delay = .25
                 worker.check()
                 when = datetime.now()
-                if not enabled_at(kinds, when) and not (when.minute == 59 and when.second >= 50):
+                if not enabled_at(kinds, when):
                     status("等待整点")
                     continue
                 target = foreground()
@@ -81,7 +81,8 @@ class SpawnAlerts:
         self.suspended = False
         self.history = []
         self.latest = {}
-        self.flags = {kind: tk.BooleanVar(root) for kind, _ in OPTIONS}
+        self.flags = {kind: tk.BooleanVar(root, value=kind == STAR) for kind, _ in OPTIONS}
+        self.star_chosen = False
         self.status = tk.StringVar(root, "公告未开启")
         row = tk.Frame(parent, bg=parent.cget("bg"))
         row.pack(side="bottom", fill="x", pady=3)
@@ -96,7 +97,8 @@ class SpawnAlerts:
             if not home and kind in (STAR, KING):
                 continue
             option = tk.Checkbutton(row, text=title, bg=bg, variable=self.flags[kind],
-                                    command=self.change if kind in NOTICE_KINDS else None)
+                                    command=(lambda k=kind: self.user_changed(k))
+                                    if kind in NOTICE_KINDS else None)
             option.pack(side="left", padx=3)
             if kind in SCENE_KINDS:
                 buttons.append(option)
@@ -105,6 +107,19 @@ class SpawnAlerts:
             self.alert_sound.widgets(row, bg).pack(side="right", padx=(0, 8))
         tk.Label(row, textvariable=self.status, bg=bg).pack(side="left")
         return buttons
+
+    def star_preference(self):
+        """Persist the star default only after the player changes it."""
+        return self.flags[STAR].get() if self.star_chosen else None
+
+    def restore_star(self, value):
+        self.flags[STAR].set(value)
+        self.star_chosen = True
+
+    def user_changed(self, kind):
+        if kind == STAR:
+            self.star_chosen = True
+        self.change()
 
     def scene_filters(self):
         return tuple(self.flags[kind].get() for kind in SCENE_KINDS)
@@ -165,4 +180,4 @@ class SpawnAlerts:
         return "\n".join(line for until, line in self.latest.values() if monotonic() < until)
 
     def show_history(self):
-        messagebox.showinfo("最近 20 条公告", "\n".join(self.history) or "暂无新公告。勾选地煞、星宿或妖王后，请保持游戏系统消息可见。\n只记录本次启动后新识别的公告，星宿仅在整点第一分钟识别。", parent=self.root)
+        messagebox.showinfo("最近 20 条公告", "\n".join(self.history) or "暂无新公告。勾选地煞、星宿或妖王后，请保持游戏系统消息可见。\n只记录本次启动后新识别的公告，星宿在整点前后 2 分钟内识别。", parent=self.root)

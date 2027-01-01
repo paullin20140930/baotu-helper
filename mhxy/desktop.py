@@ -102,7 +102,10 @@ class Assistant:
         state = self.ui_state
         if name == "首页":
             for kind, var in self.spawns.flags.items():
-                if kind in SPAWN_IDS:
+                if kind == "星宿":
+                    state.register("spawn.star", self.spawns.star_preference,
+                                   self.spawns.restore_star, lambda v: type(v) is bool)
+                elif kind in SPAWN_IDS:
                     state.variable("spawn." + SPAWN_IDS[kind], var, bool)
             state.register("spawn.suspended", lambda: self.spawns.suspended,
                            lambda v: setattr(self.spawns, "suspended", v), lambda v: type(v) is bool)

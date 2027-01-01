@@ -1,5 +1,6 @@
 """Read star and demon king spawn notices from the visible system channel."""
 from collections import OrderedDict
+from datetime import timedelta
 import re
 import unicodedata
 
@@ -11,6 +12,7 @@ from .baotu.locations import GOLDEN_LOCATIONS
 from .notice import SPELLINGS, phrase_filter
 
 STAR, KING, DISHA = "星宿", "妖王", "地煞"
+STAR_WINDOW_MINUTES = 2
 MAPS = set(GOLDEN_LOCATIONS) | set("""
 龙宫 蓬莱仙岛 月宫 天宫 方寸山 解阳山 子母河底 长寿村 魔王寨 大唐官府 化生寺
 盘丝岭 阴曹地府 地府 女娲神迹 小西天 小雷音寺 碗子山 波月洞 比丘国 柳林坡
@@ -49,8 +51,14 @@ def parse_notice(text):
     return kind, maps or ("地点待确认",)
 
 
+def star_window(when):
+    """Two clock minutes before through two clock minutes after the hour."""
+    return min(when.minute, 60 - when.minute) <= STAR_WINDOW_MINUTES
+
+
 def enabled_at(kinds, when):
-    return {kind for kind in kinds if kind in (KING, DISHA) or when.minute == 0}
+    return {kind for kind in kinds
+            if kind in (KING, DISHA) or kind == STAR and star_window(when)}
 
 
 def messages(rgb):
@@ -77,6 +85,7 @@ class Reader:
         self.initial = True
         self.baseline = set()
         self.disha_phrase = phrase_filter(disha=True)
+        self.star_hour = None
 
     def read(self, block):
         # Extract bright character rows independently of the moving chat background.
@@ -103,8 +112,18 @@ class Reader:
 
     def update(self, rgb, kinds, when, now, preview=False):
         allowed = set(kinds) if preview else enabled_at(kinds, when)
-        if not allowed and not (STAR in kinds and when.minute == 59 and when.second >= 50):
+        if not allowed:
             return []
+        if not preview and allowed == {STAR} and star_window(when):
+            anchor = when.replace(minute=0, second=0, microsecond=0)
+            if when.minute >= 58:
+                anchor += timedelta(hours=1)
+            if anchor != self.star_hour:
+                # A new clock window starts with a fresh baseline, so messages
+                # left over from the previous window are never reported again.
+                self.star_hour = anchor
+                self.baseline = set()
+                self.initial = True
         fresh = []
         self.seen = {k: t for k, t in self.seen.items() if now-t < 60}
         visible = set()

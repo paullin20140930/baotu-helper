@@ -1,6 +1,10 @@
 from datetime import datetime
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -21,9 +25,46 @@ class SpawnTests(unittest.TestCase):
             self.assertIsNone(parse_notice(text))
 
     def test_time(self):
-        for minute in (0, 1, 2, 59):
-            self.assertEqual(enabled_at({STAR, KING}, datetime(2026, 1, 1, 13, minute)),
-                             {STAR, KING} if minute == 0 else {KING})
+        for hour in (0, 12, 23):
+            for minute in range(60):
+                when = datetime(2026, 1, 1, hour, minute)
+                active = minute in (58, 59, 0, 1, 2)
+                self.assertEqual(enabled_at({STAR}, when), {STAR} if active else set())
+                self.assertEqual(enabled_at({STAR, KING}, when),
+                                 {STAR, KING} if active else {KING})
+
+    def test_star_window_starts_with_fresh_baseline(self):
+        reader = Reader(Mock())
+        reader.read = Mock(return_value=(STAR, ("花果山",)))
+        first = np.zeros((100, 200, 3), dtype=np.uint8)
+        first[5:19, :30, 0] = 255
+        first[5:19, 50:130] = 255
+        first[26:39, 10:100] = 255
+        second = first.copy()
+        second[5:19, 140:160, 0] = 255
+        self.assertEqual(reader.update(first, {STAR}, datetime(2026, 1, 1, 12, 58), 0), [])
+        reader.read.assert_not_called()
+        self.assertEqual(reader.update(second, {STAR}, datetime(2026, 1, 1, 12, 58, 1), 1),
+                         [(STAR, ("花果山",))])
+        self.assertEqual(reader.update(second, {STAR}, datetime(2026, 1, 1, 13, 58), 4000), [])
+        self.assertEqual(reader.read.call_count, 1)
+        third = second.copy()
+        third[5:19, 170:185, 0] = 255
+        self.assertEqual(reader.update(third, {STAR}, datetime(2026, 1, 1, 13, 58, 1), 4001),
+                         [(STAR, ("花果山",))])
+        self.assertEqual(reader.read.call_count, 2)
+
+    def test_star_window_keeps_shared_baseline_when_king_is_active(self):
+        reader = Reader(Mock())
+        reader.initial = False
+        reader.baseline = {"earlier message"}
+        reader.read = Mock(return_value=(KING, ("小西天",)))
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        frame[5:19, :30, 0] = 255
+        frame[5:19, 50:130] = 255
+        self.assertEqual(reader.update(frame, {STAR, KING}, datetime(2026, 1, 1, 12, 58), 1),
+                         [(KING, ("小西天",))])
+        reader.read.assert_called_once()
 
     def test_scroll(self):
         engine = Mock(side_effect=[([("妖王气得正在", .99)], None), ([("小西天寻衅闹事", .98)], None)])
@@ -73,8 +114,8 @@ class SharedOptionsTests(unittest.TestCase):
         from mhxy.yacha_desktop import Yacha
 
         class Flag:
-            def __init__(self, root):
-                self.value = False
+            def __init__(self, root, value=False):
+                self.value = value
 
             def get(self):
                 return self.value
@@ -99,6 +140,10 @@ class SharedOptionsTests(unittest.TestCase):
                 self.assertIs(a["variable"], b["variable"])
                 self.assertEqual(a["text"], b["text"])
                 self.assertFalse(a["variable"].get())
+            self.assertTrue(home[2]["variable"].get())
+            self.assertFalse(home[3]["variable"].get())
+            self.assertEqual(alerts.scene_filters(), (False, False, True))
+            self.assertFalse(alerts.star_chosen)
 
             def toggle(option):
                 flag = option["variable"]
@@ -107,11 +152,12 @@ class SharedOptionsTests(unittest.TestCase):
                     option["command"]()
 
             toggle(home[3])
-            toggle(home[2])
             self.assertEqual(alerts.scene_filters(), (False, False, True))
             self.assertEqual(thread.call_args.kwargs["args"][2], {ui.STAR, ui.KING})
             toggle(home[2])
+            self.assertEqual(alerts.scene_filters(), (False, False, False))
             self.assertFalse(home[2]["variable"].get())
+            self.assertTrue(alerts.star_chosen)
             self.assertEqual(thread.call_args.kwargs["args"][2], {ui.KING})
             page = Yacha.__new__(Yacha)
             page.mode, page.spawns, page.status = "天地", alerts, Mock()
@@ -126,6 +172,65 @@ class SharedOptionsTests(unittest.TestCase):
             toggle(home[1])
             self.assertEqual(thread.call_args.kwargs["args"][2], {ui.DISHA})
             self.assertEqual(alerts.scene_filters(), (True, True, False))
+
+
+class StarPreferenceTests(unittest.TestCase):
+    @staticmethod
+    def restore(state):
+        from mhxy import desktop, spawn_ui as ui
+
+        class Flag:
+            def __init__(self, root, value=False):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+
+        with patch.object(ui, "tk") as tk, patch.object(ui, "ttk"):
+            tk.BooleanVar.side_effect = Flag
+            alerts = ui.SpawnAlerts(Mock(), Mock(), Mock())
+        alerts.change = Mock()
+        app = SimpleNamespace(ui_state=state, spawns=alerts)
+        desktop.Assistant.restore_page_preferences(app, "首页", None)
+        return alerts
+
+    def test_default_star_is_checked_but_not_written_until_changed(self):
+        from mhxy.ui_state import UIState
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            state = UIState(path)
+            alerts = self.restore(state)
+            self.assertTrue(alerts.flags[STAR].get())
+            self.assertFalse(alerts.star_chosen)
+            self.assertIsNone(alerts.star_preference())
+            state.save()
+            saved = UIState(path).data
+            self.assertNotIn("spawn.star", saved)
+
+            alerts.flags[STAR].set(False)
+            alerts.user_changed(STAR)
+            self.assertTrue(alerts.star_chosen)
+            state.save()
+            self.assertIs(UIState(path).data["spawn.star"], False)
+
+            restored = self.restore(UIState(path))
+            self.assertFalse(restored.flags[STAR].get())
+            self.assertTrue(restored.star_chosen)
+
+    def test_saved_star_choice_overrides_new_default(self):
+        from mhxy.ui_state import UIState
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "state.json"
+            path.write_text(json.dumps({"schema_version": 1, "values": {"spawn.star": False}}),
+                            encoding="utf-8")
+            state = UIState(path)
+            alerts = self.restore(state)
+            self.assertFalse(alerts.flags[STAR].get())
+            state.save()
+            self.assertIs(UIState(path).data["spawn.star"], False)
 
 
 class DishaBudgetTests(unittest.TestCase):
