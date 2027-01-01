@@ -24,7 +24,7 @@ class Warehouse:
         self.frame=frame
         self.store=Store(Path(os.environ.get('APPDATA') or Path.home())/'MHXY'/'warehouse.sqlite3')
         self.running=False; self.job=None; self.engine=None
-        self.role=tk.StringVar(); self.status=tk.StringVar(value='建议先打开仓库 1。一键录入后 3 秒内切回游戏，移动鼠标可中止。')
+        self.role=tk.StringVar(); self.status=tk.StringVar(value='一键录入仅首仓需用数字或「仓库1」格式，请完整显示下方页签。')
         self.query = tk.StringVar()
         self.unknown = tk.BooleanVar()
         self.summary = tk.StringVar()
