@@ -237,6 +237,26 @@ class WarehouseUI(unittest.TestCase):
             tree.event_generate("<<WarehouseRename>>")
             ask.assert_called_once()
 
+    def test_expand_all(self):
+        p = self.page
+        tree = p.tree
+        first, middle, last = tree.get_children()
+        p.expand_button.invoke()
+        self.assertTrue(all(tree.item(i, "open") for i in tree.get_children()))
+        tree.selection_set(middle)
+        tree.selection_add(*tree.get_children(first))
+        p.collapse_button.invoke()
+        self.assertEqual(tree.selection(), (middle,))
+        self.assertFalse(any(tree.item(i, "open") for i in tree.get_children()))
+        p.query.set("金")
+        p.show_results()
+        p.collapse_button.invoke()
+        self.assertFalse(tree.item("kind:1", "open"))
+        p.expand_button.invoke()
+        self.assertTrue(tree.item("kind:1", "open"))
+        p.view_button.invoke()
+        self.assertTrue(p.expand_button.instate(["disabled"]))
+
     def test_shift_slots_across_groups(self):
         p = self.page
         tree = p.tree

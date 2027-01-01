@@ -69,6 +69,10 @@ class Warehouse:
         ttk.Button(bar, text="刷新", command=lambda: self.refresh(force=True)).pack(side="left")
         ttk.Button(bar, text="批量命名 / 合并", command=self.rename).pack(side="left", padx=4)
         ttk.Button(bar, text="单格纠错", command=self.correct).pack(side="left")
+        self.expand_button = ttk.Button(bar, text="全部展开", command=lambda: self.set_expanded(True))
+        self.collapse_button = ttk.Button(bar, text="全部折叠", command=lambda: self.set_expanded(False))
+        self.expand_button.pack(side="left", padx=4)
+        self.collapse_button.pack(side="left")
         self.record_panel = ttk.Frame(frame)
         self.record_open = False
         bar=ttk.Frame(self.record_panel); bar.pack(fill='x',padx=12,pady=6)
@@ -205,9 +209,25 @@ class Warehouse:
             self.tree.selection_set(*slots[first:last+1])
             return "break"
 
+    def set_expanded(self, expanded):
+        if self.overview:
+            return
+        parents = self.tree.get_children()
+        for parent in parents:
+            self.tree.item(parent, open=expanded)
+        if not expanded:
+            # Keep the selected groups, but never leave hidden slots selected.
+            self.tree.selection_set(*(iid for iid in self.tree.selection() if iid in parents))
+            focused = self.tree.focus()
+            if focused in self.locations:
+                self.tree.focus(self.tree.parent(focused))
+        self.tree.yview_moveto(0)
+
     def toggle_overview(self, parent=None):
         self.overview = not self.overview
         self.view_button.configure(text="位置明细" if self.overview else "角色总览")
+        for button in (self.expand_button, self.collapse_button):
+            button.configure(state="disabled" if self.overview else "normal")
         self.refresh()
         if parent and parent in self.tree.get_children():
             self.tree.item(parent, open=True)
