@@ -37,25 +37,26 @@ def distance(a,b):
     return float(np.mean(abs(a-b)))
 
 # Shape-oriented matcher; keep distance() unchanged for screen stability checks.
-SHAPE_THRESHOLD = 0.20
+SHAPE_THRESHOLD = 0.13
+
 
 def shape_feature(image):
-    a = cv2.resize(np.asarray(image.convert('RGB')), (40, 40)).astype(np.float32)
-    bg = np.array([181, 174, 208], dtype=np.float32)
-    gray = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
-    base = float(cv2.cvtColor(bg.reshape(1,1,3), cv2.COLOR_RGB2GRAY)[0,0])
-    shape = np.abs(gray-base) / 255.0
-    shape = cv2.GaussianBlur(shape, (3,3), 0)
-    shape[:12,:17] = 0
-    shape[:2] = shape[-2:] = 0
-    shape[:,:2] = shape[:,-2:] = 0
-    return shape
+    pixels = cv2.resize(np.asarray(image.convert('RGB')), (40, 40))
+    # Discard the stack count and cell frame before extracting edges.
+    bg = (181, 174, 208)
+    pixels[:12, :17] = bg
+    pixels[:2] = pixels[-2:] = bg
+    pixels[:, :2] = pixels[:, -2:] = bg
+    # Only geometry survives: foreground occupancy and unsigned contours.
+    mask = np.max(np.abs(pixels.astype(np.int16) - bg), axis=2) > 30
+    gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
+    inside = cv2.erode(mask.astype(np.uint8), np.ones((3, 3), np.uint8))
+    edges = (mask != inside) | ((cv2.Canny(gray, 45, 100) > 0) & (inside > 0))
+    planes = np.stack((mask, edges > 0), axis=2).astype(np.float32)
+    return cv2.GaussianBlur(planes, (3, 3), 0)
+
 
 def shape_distance(a, b):
-    best = 1.0
-    for dy in range(-2,3):
-        for dx in range(-2,3):
-            q = np.roll(b, (dy,dx), (0,1))
-            score = float(np.sum(np.abs(a-q)) / max(1e-6, np.sum(a+q)))
-            best = min(best, score)
-    return best
+    padded = cv2.copyMakeBorder(a, 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+    scores = cv2.matchTemplate(padded, b, cv2.TM_CCORR_NORMED)
+    return max(0.0, 1.0 - float(scores.max()))
