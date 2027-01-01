@@ -32,23 +32,35 @@ class AutomaticTests(unittest.TestCase):
         self.assertIsNone(self.tick())
         return self.tick()
 
-    def test_twenty_pages_skip_empty_and_stop(self):
+    def test_twenty_pages_save_empty_and_stop(self):
         for page in range(1, 21):
             reason = self.page(page, page % 2)
         self.assertTrue(reason)
-        self.assertEqual([c.args[0] for c in self.save.call_args_list], list(range(1, 21, 2)))
+        self.assertEqual([c.args[0] for c in self.save.call_args_list], list(range(1, 21)))
         self.assertEqual(len(self.scan.skipped), 10)
         self.assertEqual(self.wheel.call_count, 19)
         self.wheel.assert_called_with(0x0800, 0, 0, -120, 0)
 
-    def test_same_page_never_scrolls_twice(self):
-        self.page(11)
-        self.tick()
-        self.tick()
+    def test_ten_pages_retry_and_stop(self):
+        for page in range(1, 11):
+            self.page(page)
+        for attempt in range(3):
+            self.tick()
+            self.scan.deadline = 0
+            reason = self.tick()
+            if attempt < 2:
+                self.assertIsNone(reason)
+        self.assertIn("停在10", reason)
+        self.assertEqual(self.wheel.call_count, 12)
+        self.assertEqual(self.save.call_count, 10)
+
+    def test_unreadable_initial_page(self):
+        self.scan.capture.return_value = frame(1)
+        self.scan.tick(lambda im: None, self.save)
         self.scan.deadline = 0
-        self.assertTrue(self.tick())
-        self.wheel.assert_called_once()
-        self.save.assert_called_once()
+        self.assertIn("无法识别", self.scan.tick(lambda im: None, self.save))
+        self.wheel.assert_not_called()
+        self.save.assert_not_called()
 
     def test_wrap_and_stop_on_revisit(self):
         for page in [19] + list(range(1, 20)):

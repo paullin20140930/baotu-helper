@@ -1,5 +1,8 @@
 """One wheel notch per confirmed, stable warehouse page."""
 import ctypes
+import os
+from pathlib import Path
+from datetime import datetime
 from ctypes import wintypes
 from time import monotonic
 
@@ -17,7 +20,18 @@ class AutoScan:
         self.skipped = set()
         self.last = self.last_label = None
         self.rolls = 0
-        self.deadline = monotonic() + 8
+        self.deadline = monotonic() + 12
+        self.retries = 0
+        self.log_path = Path(os.environ.get("APPDATA") or Path.home()) / "MHXY" / "warehouse_debug" / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".log")
+        self.log("开始自动录入")
+
+    def log(self, message):
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(datetime.now().isoformat(timespec="milliseconds") + " " + message + "\n")
+        except OSError:
+            pass
 
     def guard(self):
         user = ctypes.windll.user32
@@ -53,14 +67,16 @@ class AutoScan:
             if origin is None:
                 return None
             x, y = origin
-            # Empty strip to the right of 仓库设置, above the backpack.
+            # Keep the user-selected wheel position; never move the cursor.
             if x+550 >= image.width or y < 86 or x < 4:
                 raise RuntimeError("请完整显示游戏窗口和仓库")
             self.target = (hwnd, pid, title, rect.left, rect.top, left+x, top+y)
             self.guard()
-            self.point = left+x+544, top+y-45
-            if not user.SetCursorPos(*self.point):
-                raise RuntimeError("无法定位仓库灰色区域")
+            point = wintypes.POINT()
+            if not user.GetCursorPos(ctypes.byref(point)):
+                raise RuntimeError("无法读取鼠标位置")
+            self.point = (point.x, point.y)
+            self.log("仓库定位成功，鼠标位置：%s" % (self.point,))
             self.guard()
             return None
         self.guard()
@@ -70,20 +86,39 @@ class AutoScan:
             raise RuntimeError("仓库已关闭或移动")
         return image.crop((4, 56, 257, 288))
 
+    def roll(self):
+        self.guard()
+        ctypes.windll.user32.mouse_event(0x0800, 0, 0, -120, 0)
+        self.rolls += 1
+        self.log("发送滚轮 -120，第%d次，重试%d" % (self.rolls, self.retries))
+        self.previous = None
+        self.deadline = monotonic() + 4
+
     def tick(self, read, save):
-        if monotonic() >= self.deadline:
-            return "页码未变化或未稳定，请核对进度"
         image = self.capture()
+        expired = monotonic() >= self.deadline
         if image is None:
+            if expired:
+                return "未定位仓库，请核对窗口"
             return
         sig = np.asarray(image, dtype=np.int16)
         previous, self.previous = self.previous, sig
         if previous is None or not stable(previous, sig):
-            return
-        if self.last_label is not None and np.array_equal(sig[:30], self.last_label):
+            if expired:
+                return "画面未稳定，请核对进度"
             return
         page = read(image.crop((14, 1, 121, 25)))
-        if page is None or page == self.last:
+        self.log("页码识别：%s，上次：%s" % (page, self.last))
+        if page is None:
+            if expired:
+                return "无法识别页码，请核对仓库；未盲目滚动"
+            return
+        if page == self.last:
+            if expired:
+                if self.retries >= 2 or self.rolls >= 60:
+                    return "已录入%d页；页码停在%d，请核对是否末页" % (len(self.visited), page)
+                self.retries += 1
+                self.roll()
             return
         if page in self.visited:
             return "已回到扫描过的仓库"
@@ -91,23 +126,22 @@ class AutoScan:
             return "页码不连续，请核对进度"
         items = cells(image, (0, 30))
         self.guard()
-        if all(empty(item) for item in items):
-            self.skipped.add(page)
-        else:
-            save(page, items)
-        self.visited.add(page)
-        self.last = page
-        self.last_label = sig[:30].copy()
-        if len(self.visited) == 20 or self.rolls >= 20:
-            return "已扫描 20 页" if len(self.visited) == 20 else "已达到滚动上限"
-        # Classification can take time. Check the page and focus again before input.
+        # Verify the page again before replacing existing inventory.
         if not stable(sig, np.asarray(self.capture(), dtype=np.int16)):
             return "仓库画面已改变，请核对进度"
         self.guard()
-        self.rolls += 1
-        ctypes.windll.user32.mouse_event(0x0800, 0, 0, -120, 0)
-        self.previous = None
-        self.deadline = monotonic() + 4
+        save(page, items)
+        if all(empty(item) for item in items):
+            self.skipped.add(page)  # Tracks confirmed empty pages for the UI.
+        self.visited.add(page)
+        self.last = page
+        self.retries = 0
+        self.log("仓库%d保存成功，空页=%s" % (page, page in self.skipped))
+        if page == 20 or len(self.visited) == 20 or self.rolls >= 60:
+            return "已录入%d页，停止滚动" % len(self.visited)
+        if not stable(sig, np.asarray(self.capture(), dtype=np.int16)):
+            return "仓库画面已改变，请核对进度"
+        self.roll()
 
 
 def stable(before, after):

@@ -256,7 +256,7 @@ class Warehouse:
         self.update_progress()
         self.progress.set("本轮尚未录入")
         if automatic:
-            self.status.set("3 秒内切回目标游戏并打开仓库，随后请勿移动鼠标。")
+            self.status.set("3 秒内切回游戏，将鼠标手动移到仓库灰色区域，随后请勿移动。")
             self.job = self.frame.after(3000, self.begin_auto)
         else:
             self.status.set("切回该角色游戏，打开物品仓库并手动翻页。")
@@ -281,8 +281,9 @@ class Warehouse:
         for i, tile in enumerate(self.tiles, 1):
             if i in self.auto.visited:
                 tile.configure(bg="#697b90" if i in self.auto.skipped else "#194e4c", fg="white")
-        self.progress.set(f"已录入 {len(self.seen)} 页 · 跳过空仓 {len(self.auto.skipped)} 页 · 滚动 {self.auto.rolls}/20 次")
+        self.progress.set(f"已录入 {len(self.seen)} 页 · 空仓已录入 {len(self.auto.skipped)} 页 · 滚动 {self.auto.rolls} 次")
         if reason:
+            self.auto.log(reason)
             self.stop()
             self.status.set(reason)
         else:
@@ -297,6 +298,8 @@ class Warehouse:
         match = re.fullmatch(r'仓库(\d{1,2})', text)
         if match and 1 <= int(match[1]) <= 20:
             return int(match[1])
+        if getattr(self, "auto", None) is not None and self.running:
+            self.auto.log("OCR原文：" + text)
         self.status.set("无法确认仓库编号：" + text)
 
     def stop(self):
