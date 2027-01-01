@@ -219,6 +219,40 @@ class WarehouseUI(unittest.TestCase):
             tree.event_generate("<<WarehouseRename>>")
             ask.assert_called_once()
 
+    def test_ctrl_deselect_group_and_focus(self):
+        p = self.page
+        tree = p.tree
+        first, middle, last = tree.get_children()
+        tree.item(first, open=True)
+        self.root.update_idletasks()
+        p.search.focus_force()
+        tree.focus(tree.get_children(first)[0])
+        tree.selection_set(first, *tree.get_children(first), middle)
+        x, y, width, height = tree.bbox(first)
+        tree.event_generate("<Control-ButtonPress-1>", x=x+80, y=y+height//2)
+        self.assertEqual(tree.selection(), (middle,))
+        self.assertIs(self.root.focus_get(), tree)
+        self.assertEqual(tree.focus(), first)
+        with patch("mhxy.warehouse.desktop.ask_item", return_value=None) as ask:
+            tree.event_generate("<<WarehouseRename>>")
+            ask.assert_called_once()
+
+    def test_shift_slots_across_groups(self):
+        p = self.page
+        tree = p.tree
+        first, middle, last = tree.get_children()
+        tree.item(first, open=True)
+        tree.item(middle, open=True)
+        start = tree.get_children(first)[0]
+        end = tree.get_children(middle)[0]
+        tree.focus(start)
+        tree.selection_set(start)
+        tree.see(end)
+        self.root.update_idletasks()
+        x, y, width, height = tree.bbox(end)
+        tree.event_generate("<Shift-ButtonPress-1>", x=x+90, y=y+height//2)
+        self.assertEqual(tree.selection(), (start, end))
+
     def test_dismiss_suggestions_on_blank_click(self):
         p = self.page
         p.record_button.invoke()

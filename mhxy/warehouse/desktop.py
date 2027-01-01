@@ -106,6 +106,8 @@ class Warehouse:
         self.tree.bind("<<WarehouseRename>>", lambda e: self.rename())
         self.tree.bind("<Return>", self.open_selection)
         self.tree.bind("<Control-c>", self.copy_locations)
+        self.tree.bind("<Control-ButtonPress-1>", self.toggle_group_selection)
+        self.tree.bind("<Shift-ButtonPress-1>", self.select_slot_range)
         self.tree.bind("<Double-1>", self.double_click)
         frame.winfo_toplevel().bind("<ButtonPress-1>", self.dismiss_suggestions, add="+")
         self.search.bind("<Escape>", self.escape_search)
@@ -174,6 +176,34 @@ class Warehouse:
         for entry in (self.search, self.entry):
             if event.widget not in (entry, entry.menu):
                 entry.hide()
+
+    def toggle_group_selection(self, event):
+        parent = self.tree.identify_row(event.y)
+        if not parent.startswith("kind:"):
+            return
+        self.tree.focus_set()
+        self.tree.focus(parent)
+        selected = self.tree.selection()
+        children = self.tree.get_children(parent)
+        self.tree.selection_remove(*children)
+        if parent in selected:
+            self.tree.selection_remove(parent)
+        else:
+            self.tree.selection_add(parent)
+        return "break"
+
+    def select_slot_range(self, event):
+        anchor = self.tree.focus()
+        end = self.tree.identify_row(event.y)
+        if anchor not in self.locations or end not in self.locations:
+            return
+        slots = [child for parent in self.tree.get_children() if self.tree.item(parent, "open")
+                 for child in self.tree.get_children(parent)]
+        if anchor in slots and end in slots:
+            first, last = sorted((slots.index(anchor), slots.index(end)))
+            self.tree.focus_set()
+            self.tree.selection_set(*slots[first:last+1])
+            return "break"
 
     def toggle_overview(self, parent=None):
         self.overview = not self.overview
