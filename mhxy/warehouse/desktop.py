@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 import tkinter as tk
-from tkinter import ttk, simpledialog
+from tkinter import ttk, simpledialog, messagebox
 from PIL import Image, ImageTk
 from ..capture import capture_region
 from ..game import identity, caption
@@ -26,7 +26,7 @@ class Warehouse:
         ttk.Label(frame,textvariable=self.status,wraplength=650).pack(fill='x',padx=8)
         self.progress=tk.StringVar(); ttk.Label(frame,textvariable=self.progress,wraplength=650).pack(fill='x',padx=8)
         bar=ttk.Frame(frame); bar.pack(fill='x',padx=8,pady=5)
-        ttk.Label(bar,text='跨角色查询').pack(side='left'); ttk.Entry(bar,textvariable=self.query).pack(side='left'); ttk.Button(bar,text='刷新',command=self.refresh).pack(side='left'); ttk.Button(bar,text='选中物品命名',command=self.rename).pack(side='left')
+        ttk.Label(bar,text='跨角色查询').pack(side='left'); ttk.Entry(bar,textvariable=self.query).pack(side='left'); ttk.Button(bar,text='刷新',command=self.refresh).pack(side='left'); ttk.Button(bar,text='选中物品命名',command=self.rename).pack(side='left'); ttk.Button(bar,text='单格纠错/确认',command=self.correct).pack(side='left')
         self.tree=ttk.Treeview(frame,columns=('name','role','page','slot','kind'),show='headings',height=12)
         for col,title,width in [('name','物品',140),('role','角色',100),('page','仓库',55),('slot','格子',70),('kind','模板ID',60)]:
             self.tree.heading(col,text=title); self.tree.column(col,width=width)
@@ -47,8 +47,19 @@ class Warehouse:
         if not sel:return
         kind=self.tree.item(sel[0],'values')[-1]; name=simpledialog.askstring('物品命名','输入类别名称',parent=self.frame)
         if name and name.strip():
-            with self.store.db:self.store.db.execute('UPDATE kinds SET name=? WHERE id=?',(name.strip(),kind))
+            try:self.store.rename(kind,name)
+            except ValueError as exc:messagebox.showerror('命名失败',str(exc),parent=self.frame)
             self.refresh()
+    def correct(self):
+        sel=self.tree.selection()
+        if not sel:return
+        name,role,page,position,kind=self.tree.item(sel[0],'values')
+        row,col=map(int,re.findall(r'\d+',position))
+        name=simpledialog.askstring('单格纠错/确认','输入正确物品名称',initialvalue=name,parent=self.frame)
+        if not name:return
+        try:self.store.correct(role,int(page),(row-1)*5+col-1,name)
+        except ValueError as exc:messagebox.showerror('纠错失败',str(exc),parent=self.frame)
+        self.refresh()
     def start(self):
         if self.running:return
         if not self.role.get().strip():self.status.set('请先输入角色名');return

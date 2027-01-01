@@ -13,6 +13,71 @@ class Store:
         CREATE TABLE IF NOT EXISTS pages(role TEXT, page INTEGER, updated TEXT, PRIMARY KEY(role,page));
         CREATE TABLE IF NOT EXISTS slots(role TEXT,page INTEGER,slot INTEGER,kind INTEGER,PRIMARY KEY(role,page,slot));''')
 
+        self.db.executescript("""CREATE TABLE IF NOT EXISTS confirmed(kind INTEGER, icon BLOB, PRIMARY KEY(kind,icon));
+        CREATE TABLE IF NOT EXISTS rejected(kind INTEGER, icon BLOB, PRIMARY KEY(kind,icon));
+        CREATE TABLE IF NOT EXISTS slot_images(role TEXT,page INTEGER,slot INTEGER,icon BLOB,PRIMARY KEY(role,page,slot));""")
+
+    def feedback(self, table):
+        groups = {}
+        for kind, blob in self.db.execute('SELECT kind,icon FROM '+table):
+            groups.setdefault(kind, []).append(shape_feature(Image.open(io.BytesIO(blob))))
+        return groups
+
+    def match(self, f, templates, confirmed, rejected):
+        matches = []
+        for kind, ts in templates.items():
+            if any(shape_distance(f,t)<0.08 for t in rejected.get(kind, [])):
+                continue
+            trusted = confirmed.get(kind, [])
+            score = min(shape_distance(f,t) for t in trusted) if trusted else max(shape_distance(f,t) for t in ts)
+            if score <= SHAPE_THRESHOLD:
+                matches.append((score,kind))
+        return min(matches)[1] if matches else None
+
+    def rename(self, kind, name):
+        name = name.strip()
+        if not name or name == '未知物品':
+            raise ValueError('请输入有效名称')
+        with self.db:
+            target = self.db.execute('SELECT id FROM kinds WHERE name=? AND id<>? ORDER BY id LIMIT 1',(name,kind)).fetchone()
+            self.db.execute('INSERT OR IGNORE INTO confirmed SELECT id,icon FROM kinds WHERE id=?',(kind,))
+            if target:
+                target = target[0]
+                for table in ('kind_samples','confirmed','rejected'):
+                    self.db.execute('INSERT OR IGNORE INTO '+table+' SELECT ?,icon FROM '+table+' WHERE kind=?',(target,kind))
+                    self.db.execute('DELETE FROM '+table+' WHERE kind=?',(kind,))
+                self.db.execute('UPDATE slots SET kind=? WHERE kind=?',(target,kind))
+                self.db.execute('DELETE FROM kinds WHERE id=?',(kind,))
+                kind=target
+            self.db.execute('UPDATE kinds SET name=? WHERE id=?',(name,kind))
+            self.reclassify()
+        return kind
+
+    def correct(self, role, page, slot, name):
+        name=name.strip()
+        if not name or name=='未知物品': raise ValueError('请输入有效名称')
+        with self.db:
+            row=self.db.execute('SELECT s.kind,i.icon FROM slots s JOIN slot_images i USING(role,page,slot) WHERE s.role=? AND s.page=? AND s.slot=?',(role,page,slot)).fetchone()
+            if not row: raise ValueError('旧库存没有单格图片，请重新扫描后纠错')
+            old,blob=row
+            target=self.db.execute('SELECT id FROM kinds WHERE name=? ORDER BY id LIMIT 1',(name,)).fetchone()
+            kind=target[0] if target else self.db.execute('INSERT INTO kinds(name,icon) VALUES (?,?)',(name,blob)).lastrowid
+            if old!=kind:
+                self.db.execute('INSERT OR IGNORE INTO rejected VALUES (?,?)',(old,blob))
+                self.db.execute('DELETE FROM confirmed WHERE kind=? AND icon=?',(old,blob))
+            self.db.execute('DELETE FROM rejected WHERE kind=? AND icon=?',(kind,blob))
+            self.db.execute('INSERT OR IGNORE INTO confirmed VALUES (?,?)',(kind,blob))
+            self.db.execute('UPDATE slots SET kind=? WHERE role=? AND page=? AND slot=?',(kind,role,page,slot))
+            self.reclassify()
+
+    def reclassify(self):
+        templates=self.templates(); confirmed=self.feedback('confirmed'); rejected=self.feedback('rejected')
+        for role,page,slot,blob in self.db.execute('SELECT role,page,slot,icon FROM slot_images').fetchall():
+            exact=self.db.execute('SELECT kind FROM confirmed WHERE icon=? ORDER BY kind LIMIT 1',(blob,)).fetchone()
+            kind=exact[0] if exact else self.match(shape_feature(Image.open(io.BytesIO(blob))),templates,confirmed,rejected)
+            if kind is not None:
+                self.db.execute('UPDATE slots SET kind=? WHERE role=? AND page=? AND slot=?',(kind,role,page,slot))
+
     def templates(self):
         groups = {}
         for i, blob in self.db.execute('SELECT id,icon FROM kinds UNION SELECT kind,icon FROM kind_samples WHERE kind IN (SELECT id FROM kinds)'):
@@ -23,15 +88,15 @@ class Store:
         if not role or not 1 <= page <= 20 or len(images)!=20:
             raise ValueError('无效仓库')
         templates=self.templates()
+        confirmed=self.feedback('confirmed'); rejected=self.feedback('rejected')
         with self.db:
             self.db.execute('DELETE FROM slots WHERE role=? AND page=?',(role,page))
+            self.db.execute('DELETE FROM slot_images WHERE role=? AND page=?',(role,page))
             for slot,img in enumerate(images):
                 if empty(img): continue
                 f=shape_feature(img)
-                matches=sorted((max(shape_distance(f,t) for t in ts),i) for i,ts in templates.items())
-                if matches and matches[0][0] <= SHAPE_THRESHOLD:
-                    kind=matches[0][1]
-                else:
+                kind=self.match(f,templates,confirmed,rejected)
+                if kind is None:
                     buf=io.BytesIO(); img.save(buf,format='PNG')
                     kind=self.db.execute('INSERT INTO kinds(name,icon) VALUES (?,?)',('未知物品',buf.getvalue())).lastrowid
                     templates[kind]=[]
@@ -39,5 +104,7 @@ class Store:
                     buf=io.BytesIO(); img.save(buf,format='PNG')
                     self.db.execute('INSERT OR IGNORE INTO kind_samples VALUES (?,?)',(kind,buf.getvalue()))
                     templates[kind].append(f)
+                buf=io.BytesIO(); img.save(buf,format='PNG')
+                self.db.execute('INSERT INTO slot_images VALUES (?,?,?,?)',(role,page,slot,buf.getvalue()))
                 self.db.execute('INSERT INTO slots VALUES (?,?,?,?)',(role,page,slot,kind))
             self.db.execute("INSERT OR REPLACE INTO pages VALUES (?,?,datetime('now','localtime'))",(role,page))
