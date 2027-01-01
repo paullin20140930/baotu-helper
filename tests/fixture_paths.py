@@ -12,6 +12,7 @@ STALL = ROOT / "stall"
 STARS = ROOT / "stars"
 TIANDI = ROOT / "tiandi"
 YACHA = ROOT / "yacha"
+WAREHOUSE = ROOT / "warehouse"
 
 
 def load_rgb(path):

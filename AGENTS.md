@@ -21,6 +21,7 @@
 
 - 在 macOS 开发，实际运行目标为 Windows 7 SP1 x64、Python 3.8.10、AutoHotkey v2。保持依赖、语法和 Windows API 兼容。保留管理员启动、更新重启和用户数据迁移逻辑。
 - 从仓库根目录运行。按改动选择 `.venv/bin/python -m py_compile 文件路径` 和 `.venv/bin/python -m unittest tests.test_exit_cursor -q` 等相关测试。涉及打包、页面或资源变动时检查 `windows/smoke.py`。区分模拟测试、截图回归和 Windows 实机验证，明确未验证项。
+- 涉及画面识别时，可从用户共享的 Drive 选取有代表性的截图作为回归样本，人工核对预期结果后加入离线测试，优先复用已有样本。
 - 截图按 `tests/fixtures/README.md` 分类，优先复用 `tests/fixture_paths.py`。真实样本去掉账号、聊天和桌面等无关信息，保留识别区域原始像素。不要提交私人日志、整屏截图或本地构建产物。
 - 使用说明入口在 `README.md`，玩法细节按需查阅和更新 `docs/` 下对应页面。开发环境见 `docs/development.md`。
 
