@@ -79,6 +79,11 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
         assert warehouse.tree.item(next(iter(warehouse.locations)), "image")
         warehouse.clear_search()
         assert len(warehouse.locations) == 2400
+        warehouse.view_button.invoke()
+        assert len(warehouse.roles) == 6
+        assert int(warehouse.tree.set("kind:1", "owner5")) == 200
+        warehouse.view_button.invoke()
+        assert len(warehouse.tree.get_children("kind:1")) == 1200
         del warehouse.store.templates
         warehouse.store.db.close()
 

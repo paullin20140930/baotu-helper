@@ -1,4 +1,5 @@
 import ctypes
+from collections import Counter
 from ctypes import wintypes
 import io
 import os
@@ -10,7 +11,7 @@ import tkinter as tk
 from tkinter import ttk
 from ..dialogs import messagebox
 from .catalog import ITEM_NAMES
-from .search import Inventory
+from .search import Inventory, order
 from .suggestions import SuggestEntry, ask_item
 from PIL import Image, ImageTk
 from ..capture import capture_region
@@ -38,6 +39,10 @@ class Warehouse:
         style.configure('Warehouse.Treeview.Heading',font=('Microsoft YaHei',10,'bold'))
         header=tk.Frame(frame,bg='#194e4c'); header.pack(fill='x',padx=12,pady=(12,6))
         tk.Label(header,text='仓库管理',bg='#194e4c',fg='white',font=('Microsoft YaHei',16,'bold')).pack(side='left',padx=12,pady=10)
+        self.overview = False
+        self.columns_key = None
+        self.view_button = ttk.Button(header, text="角色总览", command=self.toggle_overview)
+        self.view_button.pack(side="left", padx=4)
         tk.Label(header,textvariable=self.status,bg='#194e4c',fg='white',wraplength=480).pack(side='right',padx=12)
         bar=ttk.Frame(frame); bar.pack(fill='x',padx=12,pady=6)
         ttk.Label(bar, text="搜索物品 / 分类 / 角色").pack(side="left")
@@ -73,9 +78,8 @@ class Warehouse:
         ttk.Label(footer, text="Ctrl+F 查询   F2 命名   Ctrl+C 复制位置").pack(side="right")
         panel=ttk.Frame(frame); panel.pack(fill='both',expand=True,padx=12,pady=(0,12))
         self.tree=ttk.Treeview(panel,columns=('role','page','slot','count'),show='tree headings',selectmode='extended',style='Warehouse.Treeview')
-        self.tree.heading('#0',text='物品（点击箭头展开位置）'); self.tree.column('#0',width=240,minwidth=160)
-        for col,title,width in [('role','角色',120),('page','仓库页',85),('slot','位置',115),('count','占用格数',80)]:
-            self.tree.heading(col,text=title); self.tree.column(col,width=width,anchor='center')
+        self.horizontal = ttk.Scrollbar(panel, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(xscrollcommand=self.horizontal.set)
         scroll=ttk.Scrollbar(panel,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y'); self.tree.pack(side='left',fill='both',expand=True)
         self.tree.tag_configure('category',background='#eaf3f1',foreground='#194e4c')
@@ -125,8 +129,46 @@ class Warehouse:
             self.tree.selection_set(rows[0])
             self.tree.see(rows[0])
 
+    def toggle_overview(self, parent=None):
+        self.overview = not self.overview
+        self.view_button.configure(text="位置明细" if self.overview else "角色总览")
+        self.refresh()
+        if parent and parent in self.tree.get_children():
+            self.tree.item(parent, open=True)
+            self.tree.selection_set(parent)
+            self.tree.focus(parent)
+            self.tree.see(parent)
+
+    def configure_columns(self):
+        key = self.overview, self.roles
+        if key == self.columns_key:
+            return
+        self.columns_key = key
+        details = [("role", "角色", 120), ("page", "仓库页", 85),
+                   ("slot", "位置", 115), ("count", "占用格数", 80)]
+        roles = [(f"owner{i}", name, max(82, len(name)*15+20))
+                 for i, name in enumerate(self.roles)]
+        self.tree.configure(displaycolumns="#all")
+        self.tree.configure(columns=[c[0] for c in details + roles])
+        self.tree.heading("#0", text="物品（双击查看位置）" if self.overview else "物品（点击箭头展开位置）")
+        self.tree.column("#0", width=200 if self.overview else 240, minwidth=160)
+        for col, title, width in details + roles:
+            self.tree.heading(col, text=title)
+            self.tree.column(col, width=width, minwidth=width if col.startswith("owner") else 55,
+                             anchor="center")
+        visible = [details[-1]] + roles if self.overview else details
+        self.tree.configure(displaycolumns=[c[0] for c in visible])
+        self.tree.xview_moveto(0)
+        if self.overview:
+            self.horizontal.pack(side="bottom", fill="x", before=self.tree)
+        else:
+            self.horizontal.pack_forget()
+
     def open_selection(self, event):
         iid = self.tree.focus()
+        if self.overview and iid:
+            self.toggle_overview(iid)
+            return "break"
         if iid in self.locations:
             self.tree.selection_set(iid)
             self.correct()
@@ -136,6 +178,9 @@ class Warehouse:
 
     def double_click(self, event):
         iid = self.tree.identify_row(event.y)
+        if self.overview and iid:
+            self.toggle_overview(iid)
+            return "break"
         if iid in self.locations:
             self.tree.selection_set(iid)
             self.correct()
@@ -157,6 +202,8 @@ class Warehouse:
 
     def sync_inventory(self, changed=None):
         self.index.load(self.store.db, changed)
+        self.roles = tuple(sorted({row[0] for group in self.index.groups.values()
+                                   for row in group.rows.values()}, key=order))
         self.search.values = self.entry.values = None
         self.hints = {k: g.hint for k, g in self.index.groups.items() if g.hint}
         # Keep detached results and their Tk images alive across searches.
@@ -212,27 +259,39 @@ class Warehouse:
         focused = self.tree.focus()
         if force or self.index.revision != self.store.db.total_changes:
             self.sync_inventory(changed)
+        switching = self.columns_key is not None and self.columns_key[0] != self.overview
+        if switching and self.overview:
+            self.detail_open = opened
+        elif switching:
+            opened = self.detail_open if not query else set()
+            expand = bool(query)
+        self.configure_columns()
         parents = []
         self.locations = {}
         for kind, children in self.index.find(query, self.unknown.get()):
             parent = f"kind:{kind}"
             parents.append(parent)
-            if self.tree.get_children(parent) != children:
-                self.tree.set_children(parent, *children)
-            self.tree.set(parent, "count", len(children))
-            self.tree.item(parent, open=expand or parent in opened)
+            displayed = () if self.overview else children
+            if self.tree.get_children(parent) != displayed:
+                self.tree.set_children(parent, *displayed)
             rows = self.index.groups[kind].rows
+            counts = Counter(rows[child][0] for child in children)
+            values = (f"{len(counts)} 个角色", "", "", len(children))
+            if self.overview:
+                values += tuple(counts.get(role, "—") for role in self.roles)
+            self.tree.item(parent, open=not self.overview and (expand or parent in opened), values=values)
             for child in children:
                 self.locations[child] = (*rows[child][:3], kind)
         if self.tree.get_children() != tuple(parents):
             self.tree.set_children("", *parents)
-        visible = set(parents) | self.locations.keys()
+        visible = set(parents) if self.overview else set(parents) | self.locations.keys()
         self.tree.selection_set(*[i for i in selected if i in visible])
         self.tree.focus(focused if focused in visible else "")
         if query != self.last_query:
             self.tree.yview_moveto(0)
         self.last_query = query
-        self.summary.set(f"{len(parents)} 类 · 占用 {len(self.locations)} 格" if parents else
+        owners = len({loc[0] for loc in self.locations.values()})
+        self.summary.set(f"{owners} 个角色 · {len(parents)} 类 · 占用 {len(self.locations)} 格" if parents else
                          ("没有匹配项，试试清空查询" if query or self.unknown.get() else "暂无库存，请先录入角色"))
 
     def naming_choices(self):

@@ -214,3 +214,39 @@ class WarehouseUI(unittest.TestCase):
         self.assertEqual(states[2], ())
         self.assertEqual(states[3], states[1])
         self.assertIn("九转回魂丹", states[4])
+
+    def test_role_overview_and_detail(self):
+        p = self.page
+        p.view_button.invoke()
+        self.assertTrue(p.overview)
+        self.assertEqual(set(p.roles), {"角色甲", "角色乙"})
+        self.assertEqual(p.tree.get_children("kind:1"), ())
+        self.assertEqual(int(p.tree.set("kind:1", "count")), 2)
+        p.query.set("金 乙")
+        p.show_results()
+        for i, role in enumerate(p.roles):
+            self.assertEqual(str(p.tree.set("kind:1", f"owner{i}")), "1" if role == "角色乙" else "—")
+        p.open_selection(None)
+        self.assertFalse(p.overview)
+        self.assertEqual(p.tree.get_children("kind:1"), ("slot:1:2:6:角色乙",))
+        self.assertTrue(p.tree.item("kind:1", "open"))
+        p.clear_search()
+        self.assertEqual(len(p.locations), 4)
+
+    def test_five_roles_overview_uses_cached_inventory(self):
+        p = self.page
+        with p.store.db:
+            p.store.db.executemany("INSERT INTO slots VALUES (?,?,?,?)",
+                                   [(role, 1, 0, 1) for role in ("角色丙", "角色丁", "角色戊")])
+        p.refresh()
+        sql = []
+        p.store.db.set_trace_callback(sql.append)
+        p.view_button.invoke()
+        p.query.set("金香玉")
+        p.show_results()
+        self.assertEqual(len(p.roles), 5)
+        self.assertEqual(int(p.tree.set("kind:1", "count")), 5)
+        self.assertEqual([int(p.tree.set("kind:1", f"owner{i}")) for i in range(5)], [1]*5)
+        p.open_selection(None)
+        self.assertEqual(len(p.tree.get_children("kind:1")), 5)
+        self.assertEqual(sql, [])
