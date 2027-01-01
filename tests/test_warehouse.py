@@ -142,8 +142,17 @@ class WarehouseUI(unittest.TestCase):
                 selected = entry.menu.curselection()
                 states.append((entry.get(), entry.menu.get(selected[0]),
                                entry.menu.cget("selectbackground"), p.item_name(3)))
-                next(w for w in body.winfo_children()
-                     if w.winfo_class() == "TButton" and w.cget("text") == button).invoke()
+                if button == "改选":
+                    idx = entry.menu.get(0, "end").index("装备指南书")
+                    x, y, width, height = entry.menu.bbox(idx)
+                    entry.menu.event_generate("<ButtonPress-1>", x=x+5, y=y+height//2)
+                    states.append(entry.get())
+                elif button == "再次点击":
+                    x, y, width, height = entry.menu.bbox(selected[0])
+                    entry.menu.event_generate("<ButtonPress-1>", x=x+5, y=y+height//2)
+                else:
+                    next(w for w in body.winfo_children()
+                         if w.winfo_class() == "TButton" and w.cget("text") == button).invoke()
             finally:
                 if dialog.winfo_exists():
                     dialog.destroy()
@@ -152,10 +161,19 @@ class WarehouseUI(unittest.TestCase):
             self.root.after(100, click_choice, "取消")
             p.correct()
             correct.assert_not_called()
+            with patch.object(p, "naming_choices", return_value=["装备", "装备指南书"]):
+                self.root.after(100, click_choice, "改选")
+                p.correct()
+            correct.assert_not_called()
+            self.assertEqual(states.pop(), "装备指南书")
             self.root.after(100, click_choice, "确认")
             p.correct()
             correct.assert_called_once_with("角色甲", 1, 3, "装备")
-        self.assertEqual(states, [("装备", "装备", "#1769c2", "未知物品")] * 2)
+            correct.reset_mock()
+            self.root.after(100, click_choice, "再次点击")
+            p.correct()
+            correct.assert_called_once_with("角色甲", 1, 3, "装备")
+        self.assertEqual(states, [("装备", "装备", "#1769c2", "未知物品")] * 4)
 
     def test_dialog_can_cancel(self):
         def cancel():

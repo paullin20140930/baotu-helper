@@ -96,7 +96,11 @@ class SuggestEntry(ttk.Entry):
             index = self.menu.nearest(event.y)
             rect = self.menu.bbox(index)
             if rect and rect[1] <= event.y < rect[1] + rect[3]:
-                self.choose(index)
+                if (self.inline and self.chosen and self.menu.curselection() == (index,)
+                        and self.submit):
+                    self.submit()
+                else:
+                    self.choose(index)
         return "break"
 
     def choose(self, index):
@@ -144,7 +148,7 @@ def ask_item(parent, title, prompt, choices, initial=""):
     entry = SuggestEntry(body, value, choices, save, inline=True, width=42)
     entry.pack(fill="x")
     entry.bind("<Map>", lambda e: entry.show())
-    hint = ttk.Label(body, text="↓ 查看已有名称，回车选中。也可以直接输入新名称。")
+    hint = ttk.Label(body, text="点选名称，再点同一项确认。也可直接输入新名称。")
     hint.pack(anchor="w", pady=8)
     results = ttk.Frame(body)
     results.pack(fill="x", pady=(0, 12))
