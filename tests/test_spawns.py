@@ -48,12 +48,14 @@ class SpawnTests(unittest.TestCase):
         from mhxy.spawn_ui import SpawnAlerts, DISHA
         alerts = SpawnAlerts.__new__(SpawnAlerts)
         alerts.root, alerts.history, alerts.latest = Mock(), [], {}
+        alerts.alert_sound = Mock()
         out = Queue()
         for kind in (STAR, DISHA, KING):
             out.put(("12:00", (kind, ("方寸山",))))
-        with patch.dict("sys.modules", winsound=Mock(SND_FILENAME=1, SND_ASYNC=2, SND_NODEFAULT=4)), patch("mhxy.spawn_ui.monotonic") as clock:
+        with patch("mhxy.spawn_ui.monotonic") as clock:
             clock.return_value = 0
             alerts.poll(Event(), out)
+            self.assertEqual(alerts.alert_sound.play.call_count, 3)
             self.assertIn(KING, alerts.display())
             clock.return_value = 60
             self.assertNotIn(KING, alerts.display())
@@ -82,10 +84,13 @@ class SharedOptionsTests(unittest.TestCase):
 
         with patch.object(ui, "tk") as tk, patch.object(ui, "ttk"), patch.object(ui, "Thread") as thread:
             tk.BooleanVar.side_effect = Flag
-            alerts = ui.SpawnAlerts(Mock(), Mock())
+            audio = Mock()
+            alerts = ui.SpawnAlerts(Mock(), Mock(), audio)
+            audio.widgets.assert_called_once()
             home = [call.kwargs for call in tk.Checkbutton.call_args_list]
             tk.Checkbutton.reset_mock()
             scene = alerts.controls(Mock())
+            audio.widgets.assert_called_once()
             tab = [call.kwargs for call in tk.Checkbutton.call_args_list]
             self.assertEqual(len(scene), 2)
             self.assertEqual(len(home), 4)

@@ -9,6 +9,7 @@ import sys
 from threading import Event, Thread
 from time import monotonic, strftime
 import tkinter as tk
+from .alert_sound import AlertSound
 from .dialogs import filedialog
 
 import cv2
@@ -161,9 +162,10 @@ class Yacha:
     mode = "梦魇夜叉"
     scene = manual = keys = bind_timer = monitor_control = None
 
-    def __init__(self, frame, mode="梦魇夜叉", spawns=None, monitor_control=None):
+    def __init__(self, frame, mode="梦魇夜叉", spawns=None, monitor_control=None, alert_sound=None):
         self.spawns = spawns
         self.monitor_control = monitor_control
+        self.alert_sound = alert_sound or AlertSound(frame)
         self.mode = mode
         self.frame = frame
         self.timer = self.stop_event = self.overlay = None
@@ -178,6 +180,7 @@ class Yacha:
         self.file.pack(side="left", padx=10)
         self.sound = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="发现时响铃", variable=self.sound, bg=BG).pack(side="left")
+        self.alert_sound.widgets(bar, BG).pack(side="left", padx=(8, 0))
         button(bar, "试听", self.play_sound, "secondary").pack(side="left", padx=6)
         self.audio_status = label(bar, "", 10, MUTED)
         self.audio_status.pack(side="left")
@@ -311,17 +314,7 @@ class Yacha:
         return True
 
     def play_sound(self):
-        if sys.platform != "win32":
-            self.frame.bell()
-            return
-        try:
-            import winsound
-            winsound.PlaySound(str(Path(__file__).with_name("alert.wav")),
-                               winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-            self.audio_status.configure(text="")
-        except (ImportError, RuntimeError, OSError):
-            self.audio_status.configure(text="提示音播放失败，请检查音频设备和安装包")
-            self.frame.bell()
+        self.audio_status.configure(text=self.alert_sound.play(self.frame.bell))
 
     def notify(self, hits):
         if self.sound.get() and self.alerts.update(hits, monotonic()):

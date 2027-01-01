@@ -1,11 +1,11 @@
 """Application-wide system notices, independent of the active tool page."""
 from datetime import datetime
-from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, Thread
 from time import monotonic
 import tkinter as tk
 from tkinter import ttk
+from .alert_sound import AlertSound
 from .dialogs import messagebox
 
 from .spawns import DISHA, KING, STAR, Reader, enabled_at
@@ -74,8 +74,9 @@ NOTICE_KINDS = (DISHA, STAR, KING)
 
 
 class SpawnAlerts:
-    def __init__(self, root, parent):
+    def __init__(self, root, parent, alert_sound=None):
         self.root = root
+        self.alert_sound = alert_sound or AlertSound(root)
         self.stop = Event()
         self.suspended = False
         self.history = []
@@ -100,6 +101,8 @@ class SpawnAlerts:
             if kind in SCENE_KINDS:
                 buttons.append(option)
         ttk.Button(row, text="公告记录", command=self.show_history).pack(side="right")
+        if home:
+            self.alert_sound.widgets(row, bg).pack(side="right", padx=(0, 8))
         tk.Label(row, textvariable=self.status, bg=bg).pack(side="left")
         return buttons
 
@@ -155,12 +158,7 @@ class SpawnAlerts:
             line = kind + " · " + "、".join(maps)
             self.history = [stamp + "  " + line] + self.history[:19]
             self.latest[kind] = (monotonic() + (300 if kind in (STAR, DISHA) else 60), line)
-            try:
-                import winsound
-                winsound.PlaySound(str(Path(__file__).with_name("alert.wav")),
-                                   winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-            except (ImportError, RuntimeError):
-                self.root.bell()
+            self.alert_sound.play(self.root.bell)
         self.root.after(150, self.poll, stop, out)
 
     def display(self):

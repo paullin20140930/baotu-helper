@@ -42,6 +42,16 @@ app = Assistant(root)
 assert app.updates.enabled
 assert app.updates.current == Path("windows/VERSION").read_text().strip()
 assert app.updates.button.cget("text") == "检查更新"
+assert app.alert_sound.level() == 100
+assert app.spawns.alert_sound is app.alert_sound
+app.alert_sound.set_volume(35)
+assert app.alert_sound.level() == 35 and app.alert_sound.volume_text.get() == "35%"
+app.ui_state.save()
+assert app.ui_state.data["alert.volume"] == 35
+app.alert_sound.set_volume(0)
+assert app.alert_sound.volume_text.get() == "静音"
+app.alert_sound.set_volume(100)
+app.ui_state.save()
 
 for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键", "仓库"):
     app.show(name)
@@ -194,6 +204,7 @@ for name in ("打图", "摆摊", "装备", "梦魇夜叉", "天地", "快捷键"
     if name in ("梦魇夜叉", "天地"):
         yacha = app.pages[name][1]
         assert yacha.monitor_control is app.monitor_control
+        assert yacha.alert_sound is app.alert_sound
         assert app.monitor_control.shortcut == "Shift+S"
         assert "Shift+S" in yacha.monitor_hint.cget("text")
         assert not app.monitor_control.bound

@@ -5,6 +5,7 @@ import subprocess
 import tkinter as tk
 from .dialogs import messagebox
 
+from .alert_sound import AlertSound, valid_volume
 from .floating import Floating
 from .game import GameControls
 from .navigation import BORDER, FEATURES, FONT, INK, JADE, MUTED, FeatureCard, Navigation
@@ -47,6 +48,9 @@ class Assistant:
         self.pages = {}
         self.active = None
         self.ui_state = UIState()
+        self.alert_sound = AlertSound(root)
+        self.ui_state.register("alert.volume", self.alert_sound.level,
+                               self.alert_sound.set_volume, valid_volume)
         from .monitor_control import MonitorControl, valid_shortcut
         self.monitor_control = MonitorControl(self)
         self.ui_state.register("monitor.shortcut", lambda: self.monitor_control.shortcut,
@@ -152,7 +156,7 @@ class Assistant:
         footer.pack(side="bottom", fill="x")
         self.updates = Updates(self, BASE, footer)
         from .spawn_ui import SpawnAlerts
-        self.spawns = SpawnAlerts(self.root, area)
+        self.spawns = SpawnAlerts(self.root, area, self.alert_sound)
         self.monitor_status = label(area, "", 10, MUTED)
         self.monitor_status.pack(anchor="w", pady=(4, 0))
         self.refresh_monitor_status()
@@ -216,7 +220,8 @@ class Assistant:
                     page = Market(frame, embedded=True)
                 elif name in ("梦魇夜叉", "天地"):
                     from .yacha_desktop import Yacha
-                    page = Yacha(frame, name, self.spawns, self.monitor_control)
+                    page = Yacha(frame, name, self.spawns, self.monitor_control,
+                                 alert_sound=self.alert_sound)
                 else:
                     page = Hotkeys(frame)
             except Exception:
