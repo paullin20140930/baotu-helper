@@ -28,6 +28,7 @@ SoloStep := 0
 CancelRequested := false
 TypingUntil := 0
 TypingWindow := 0
+ChatWindow := 0
 
 ; 常驻状态栏：不激活窗口，分层窗口配合 WS_EX_TRANSPARENT 让鼠标穿透。
 StatusGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000020", "梦幻快捷键状态")
@@ -66,8 +67,35 @@ IsGameAltKey(hotkey, alt) {
     return alt && (hotkey = 0x44 || hotkey = 0x51 || hotkey = 0x54)  ; D, Q, T
 }
 
+GameChatActive() {
+    try {
+        hwnd := WinExist("A")
+        return hwnd && IsOtherGame(0, hwnd, WinGetTitle(hwnd))
+    }
+    return false
+}
+
+StartChat(hwnd) {
+    global ChatWindow
+    ClearRecentInput()
+    ChatWindow := hwnd
+}
+
+ChatInput(hwnd, hotkey) {
+    global ChatWindow
+    if !ChatWindow || hwnd != ChatWindow
+        return false
+    if hotkey = 13 {
+        ChatWindow := 0
+        ClearRecentInput()
+    }
+    return true
+}
+
 MarkTyping(hotkey := "", *) {
     global TypingUntil, TypingWindow
+    if ChatWindow && ChatInput(WinExist("A"), hotkey)
+        return
     if IsGameAltKey(hotkey, GetKeyState("Alt", "P") || GetKeyState("Alt")) {
         if hotkey = 0x44 || hotkey = 0x51 {
             SoloInput(hotkey)
@@ -89,17 +117,22 @@ ClearRecentInput() {
 }
 
 CheckGameSwitch(hwnd, isGame) {
-    global TypingWindow
+    global TypingWindow, ChatWindow
+    if hwnd && hwnd != ChatWindow && isGame
+        ChatWindow := 0
     if hwnd && hwnd != TypingWindow && isGame
         ClearRecentInput()
 }
 
-RecentInput() {
-    global TypingUntil, TypingWindow
-    if A_TickCount >= TypingUntil
+RecentInput(hwnd := 0) {
+    global TypingUntil, TypingWindow, ChatWindow
+    if !ChatWindow && A_TickCount >= TypingUntil
         return false
-    hwnd := WinExist("A")
-    if hwnd && hwnd != TypingWindow {
+    if !hwnd
+        hwnd := WinExist("A")
+    if ChatWindow && hwnd = ChatWindow
+        return true
+    if hwnd && (ChatWindow || hwnd != TypingWindow) {
         try CheckGameSwitch(hwnd, RegExMatch(WinGetTitle(hwnd), "i)^梦幻西游\s*ONLINE"))
     }
     return A_TickCount < TypingUntil
@@ -186,6 +219,23 @@ if A_Args.Length && A_Args[1] = "--self-test" {
     CheckGameSwitch(200, true)
     if TypingUntil
         ExitApp(8)
+    ; Exercise chat with no timer and no dependency on a foreground desktop.
+    StartChat(100)
+    if !ChatInput(100, "") || ChatInput(200, "") || !RecentInput(100) || TypingUntil
+        ExitApp(24)
+    ChatInput(100, 13)
+    if ChatWindow || TypingUntil
+        ExitApp(25)
+    StartChat(100)
+    CheckGameSwitch(200, true)
+    if ChatWindow
+        ExitApp(26)
+    for button in ["left", "right"] {
+        StartChat(100)
+        CancelOperation(button)
+        if ChatWindow
+            ExitApp(27)
+    }
     if !BeginOperation("battle") || HotkeyState() != "battle"
         ExitApp(9)
     EndOperation()
@@ -284,6 +334,9 @@ ToggleHotkeys() {
 ; 快捷键
 ; ====================
 
+; Pass the physical # through to game chat, including when already typing.
+#HotIf GameChatActive()
+~$+3::StartChat(WinExist("A"))
 #HotIf TypingActive()
 ~1::MarkTyping()
 ~2::MarkTyping()
@@ -306,7 +359,8 @@ ToggleHotkeys() {
 ~*RButton::CancelOperation("right")
 
 CancelOperation(button) {
-    global RunningMode, CancelRequested
+    global RunningMode, CancelRequested, ChatWindow
+    ChatWindow := 0
     ClearRecentInput()
 
     if RunningMode = ""
