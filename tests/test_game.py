@@ -6,6 +6,7 @@ from PIL import Image
 
 from mhxy import game
 from mhxy.game_exit import exit_point, click_button
+from tests.fixture_paths import GAME_LOGIN, NOTICES, STARS, TIANDI
 
 
 @patch("mhxy.game.ttk.Combobox", Mock())
@@ -14,6 +15,33 @@ class GameTests(unittest.TestCase):
         self.assertEqual(list(game.layout((0,0,1800,1000), 5)), [
             (0,0,600,500), (600,0,600,500), (1200,0,600,500),
             (300,500,600,500), (900,500,600,500)])
+
+    def test_exit_confirmation_reminds_to_expand_menu_tabs(self):
+        message = game.exit_confirmation(3)
+        self.assertIn("3 个窗口", message)
+        for text in ("展开", "Menu", "标签栏", "关闭 X", "自动", "无法拆分退出"):
+            self.assertIn(text, message)
+
+    def test_detects_collapsed_menu_button_only(self):
+        with Image.open(GAME_LOGIN / "collapsed_tabs.png") as image:
+            self.assertEqual(game.collapsed_menu_button(image), (761, 14))
+        for path in (STARS / "monkey.jpg", NOTICES / "stars.jpg",
+                     NOTICES / "disha_huaguoshan.jpg", TIANDI / "dizhou_bottom.jpg"):
+            with self.subTest(path=path.name), Image.open(path) as image:
+                self.assertIsNone(game.collapsed_menu_button(image))
+
+    @patch.object(game, "identity", return_value="game")
+    @patch.object(game, "window_pid", return_value=11)
+    @patch.object(game, "click_button", return_value=True)
+    def test_expands_collapsed_menu_with_verified_click(self, click, pid, identity):
+        with Image.open(GAME_LOGIN / "collapsed_tabs.png") as source:
+            image = source.convert("RGB")
+        user, log = Mock(), Mock()
+        box = (28, 47, 839, 732)
+        self.assertTrue(game._expand_exit_menu(user, 7, ("game", 11, "A"), box, image, log))
+        self.assertEqual(click.call_args.args[:3], (user, 7, "game"))
+        self.assertEqual(click.call_args.args[4:6], (box, (761, 14)))
+        log.assert_called_once()
 
     def test_dropdown(self):
         controls = game.GameControls(Mock(), Mock(), Mock())

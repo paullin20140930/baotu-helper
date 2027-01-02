@@ -23,6 +23,14 @@ from .window_path import executable
 
 SETTINGS = Path(os.environ.get("APPDATA") or Path.home()) / "MHXY" / "game.json"
 TITLE = re.compile(r"^梦幻西游\s*ONLINE(?:$|[\s\-（(])", re.I)
+EXIT_MENU_REMINDER = ("请展开要退出窗口顶部的 Menu 标签栏，确认每个 Tab 的关闭 X 可见。"
+                      "助手会尝试自动点击标题栏的向下箭头展开；若未能展开，请先手动展开，"
+                      "否则多 Tab 窗口将无法拆分退出。")
+
+
+def exit_confirmation(count):
+    return (f"退出所选 {count} 个窗口内的全部账号（包括后台 Tab）？\n\n"
+            f"提醒：{EXIT_MENU_REMINDER}")
 
 
 def settings():
@@ -705,7 +713,10 @@ class GameControls:
         dialog.title("选择要退出的游戏窗口")
         dialog.transient(self.header.winfo_toplevel())
         dialog.resizable(True, True)
-        ttk.Label(dialog, text="将退出勾选窗口内的全部账号（包括后台 Tab）。列表仅显示当前窗口标题。", wraplength=540).pack(padx=14, pady=12)
+        ttk.Label(dialog, text="将退出勾选窗口内的全部账号（包括后台 Tab）。列表仅显示当前窗口标题。",
+                  wraplength=540).pack(padx=14, pady=(12, 6))
+        ttk.Label(dialog, text=EXIT_MENU_REMINDER, wraplength=540,
+                  foreground="#a23e32").pack(padx=14, pady=(0, 12))
         frame = ttk.Frame(dialog)
         frame.pack(fill="both", expand=True, padx=12)
         choices = {}
@@ -718,7 +729,7 @@ class GameControls:
         result = {}
         def accept():
             chosen = {h: candidates[h] for h, var in choices.items() if var.get()}
-            if chosen and messagebox.askyesno("确认退出", f"退出所选 {len(chosen)} 个窗口内的全部账号（包括后台 Tab）？", parent=dialog):
+            if chosen and messagebox.askyesno("确认退出", exit_confirmation(len(chosen)), parent=dialog):
                 result.update(chosen)
                 dialog.destroy()
         bar = ttk.Frame(dialog)
@@ -973,6 +984,21 @@ class _ExitRetryable(_ExitInterrupted):
     """A pre-action obstacle may clear after other selected windows close."""
 
 
+def _expand_exit_menu(user, hwnd, target, box, image, log):
+    """Click the unique down-chevron only after the full Tab strip was absent."""
+    point = collapsed_menu_button(image)
+    if point is None:
+        return False
+    path, pid, _ = target
+    def guarded(h):
+        return path if window_pid(h) == pid and identity(h) == path else None
+    log("展开 Menu", f"检测到标题栏向下箭头，local={point}, box={box}")
+    if not click_button(user, hwnd, path, guarded, box, point,
+                        diagnostic=lambda reason: log("拒绝展开 Menu", reason)):
+        raise _ExitInterrupted("Menu 展开按钮点击校验未通过")
+    return True
+
+
 def _exit_drop_safe(area, point, obstacles):
     x, y = point
     l, t, r, b = area
@@ -1107,7 +1133,30 @@ def _split_exit_window(user, hwnd, target, tracked, log, debug=None, workspace=N
         return rectangles
 
     activate(hwnd)
-    box,row = read(hwnd, initial=True)
+    try:
+        box,row = read(hwnd, initial=True)
+    except _ExitRetryable:
+        # A collapsed Menu hides every tab X. Expand it once, then require a
+        # fresh complete strip before any drag or close is authorized.
+        if not valid(hwnd) or user.GetForegroundWindow() != hwnd:
+            raise _ExitInterrupted("展开 Menu 前窗口身份或前台变化")
+        box = bounds(user, wintypes.HWND(hwnd))
+        if not box:
+            raise _ExitInterrupted("无法获取 Menu 所在窗口位置")
+        l,t,r,b = box
+        image = ImageGrab.grab(bbox=(l,t,r,min(b,t+85)), all_screens=True)
+        if not _expand_exit_menu(user, hwnd, target, box, image, log):
+            raise
+        deadline = time.monotonic() + 2.5
+        while True:
+            time.sleep(.25)
+            try:
+                box,row = read(hwnd, initial=True)
+                break
+            except _ExitRetryable as exc:
+                if time.monotonic() >= deadline:
+                    raise _ExitInterrupted("已点击 Menu 展开按钮，但仍无法确认完整 Tab 栏") from exc
+        log("展开 Menu", f"确认 Menu 已展开，Tabs={len(row[1])}")
     while len(row[1]) > 1:
         n = len(row[1]); closes = row[1]
         x,y = closes[-1]; sx,sy = box[0]+(closes[-2][0]+10+x)//2,box[1]+y
@@ -1290,6 +1339,9 @@ _TAB_PLUS = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAARCAIAAABbzbuTAAABCGlDQ1BJQ0MgUHJvZml
 _TAB_CLOSE = 'iVBORw0KGgoAAAANSUhEUgAAAAsAAAALCAIAAAAmzuBxAAABCGlDQ1BJQ0MgUHJvZmlsZQAAeJxjYGA8wQAELAYMDLl5JUVB7k4KEZFRCuwPGBiBEAwSk4sLGHADoKpv1yBqL+viUYcLcKakFicD6Q9ArFIEtBxopAiQLZIOYWuA2EkQtg2IXV5SUAJkB4DYRSFBzkB2CpCtkY7ETkJiJxcUgdT3ANk2uTmlyQh3M/Ck5oUGA2kOIJZhKGYIYnBncAL5H6IkfxEDg8VXBgbmCQixpJkMDNtbGRgkbiHEVBYwMPC3MDBsO48QQ4RJQWJRIliIBYiZ0tIYGD4tZ2DgjWRgEL7AwMAVDQsIHG5TALvNnSEfCNMZchhSgSKeDHkMyQx6QJYRgwGDIYMZAKbWPz9HbOBQAAAA8ElEQVR4nG3QyW0CQRBG4arqBaeH5REHJBBbTgiNzJWkiIDzQNO1/D5Y2D74i+Dp8e12Y2YAxEEvzExE4ZHTW+69E5GIiJAkIaLeO4CcsrkhkqjqNE3L5XL+Pr9P98f9oV2Hj2EYhvB4tEnc3d0jIjwWi4W57fd7SaKqACgJX69XACKy2awj4vl8zmazXPL582xmTiwAmLnWOo7jd5CHj+Po4UTkZgIAQGttt9uZGTOXXLabbZJERLVWKaW4++FwUNVa6+VyKaWo6Wq1UtMAxN1FpLXGwqfTydyOxyMC5pZTTvIqZea/x35xkp+D/wLwBQYApv7ci9nFAAAAAElFTkSuQmCC'
 
 
+_TAB_MENU = 'iVBORw0KGgoAAAANSUhEUgAAAEoAAAAUCAAAAAAPP/QqAAAAjklEQVQ4Ea3BQU5CUQBFsZ79L/r6AFGckBh+m8vkMrlMfi2fyI+RD+RpjvzP5JjI3RCTfxkxIjcjx8jDcre8Mxohd5Nj8jByjLwzR448TEyeRoy8N3KTh5Hl12jkvTly5G7u8mKOvDcaITcjI69GXsy3PI0YkWOEyR/Lq/mWp8kxkZvlc7lMLpPL5DK5zBdGMy8Vf1EikQAAAABJRU5ErkJggg=='
+
+
 def tab_controls(image):
     import cv2, numpy as np, base64
     # Native tab strip has fixed pixel height; try common DPI scales.
@@ -1317,6 +1369,30 @@ def tab_controls(image):
             if x < plus[0]-8 and abs(y-plus[1]) <= 5 and all(abs(x-a)>15 for a,b in closes):
                 closes.append((x,y))
     return plus, sorted(closes)
+
+
+def collapsed_menu_button(image):
+    """Find the down-chevron that expands a collapsed multi-tab titlebar."""
+    import cv2, numpy as np, base64
+    pixels = cv2.cvtColor(np.asarray(image.convert('RGB'))[:min(85,image.height)], cv2.COLOR_RGB2GRAY)
+    dark = (pixels < 80).astype(np.uint8) * 255
+    template = cv2.imdecode(np.frombuffer(base64.b64decode(_TAB_MENU), np.uint8), 0)
+    best = None
+    for scale in (1., .85, 1.15, 1.25, 1.5):
+        t = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+        if t.shape[0] > dark.shape[0] or t.shape[1] > dark.shape[1]:
+            continue
+        scores = cv2.matchTemplate(dark, t, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (x,y) = cv2.minMaxLoc(scores)
+        right_gap, top_gap = dark.shape[1] - (x + t.shape[1]), y
+        if (score >= .90 and right_gap <= max(12, round(12*scale)) and
+                top_gap <= max(12, round(12*scale)) and
+                (best is None or score > best[0])):
+            # The down-chevron sits inside the matched pin/menu/minimize/close cluster.
+            arrow_x = x + int(28.5 * t.shape[1] / template.shape[1] + .5)
+            arrow_y = y + int(10.5 * t.shape[0] / template.shape[0] + .5)
+            best = (score, arrow_x, arrow_y)
+    return best[1:] if best else None
 
 
 class _TabClickRejected(RuntimeError):
